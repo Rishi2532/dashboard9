@@ -59,8 +59,9 @@ router.post("/trigger-daily-alerts", async (req: Request, res: Response) => {
   try {
     const force = req.body?.force !== false;
     if (force) {
-      await runDailyAlertsJob();
-      return res.json({ success: true, message: "Daily alerts job triggered successfully" });
+      await runDailyAlertsJob({ skipEmailSending: true, skipSmsSending: true });
+      await sendAutomaticOfflineEmails();
+      return res.json({ success: true, message: "Daily vendor offline notifications triggered successfully (Engineer alerts withheld)" });
     }
     const triggered = await triggerDailyJobIfNotSentToday("admin-portal-api", true);
     res.json({

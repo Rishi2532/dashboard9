@@ -168,8 +168,12 @@ export async function triggerDailyJobIfNotSentToday(triggerSource: string, force
   }, 15 * 60 * 1000);
 
   try {
-    await runDailyAlertsJob();
-    console.log("📨 Running automatic offline emails to vendors...");
+    // 1. Calculate & record daily alert logs for telemetry tracking (without sending emails or SMS to DE/AE/EE/SE/CE/MS/PS)
+    console.log("📊 Recording daily alert logs for telemetry tracking (skipping notifications to DE/AE/EE/SE/CE/MS/PS)...");
+    await runDailyAlertsJob({ skipEmailSending: true, skipSmsSending: true });
+
+    // 2. DAILY_ALERTS_CRON_SCHEDULE strictly sends offline notifications (Email & SMS) to vendors only
+    console.log("📨 Running automatic offline emails and SMS to vendors...");
     await sendAutomaticOfflineEmails();
 
     lastDispatchedDate = dateStr;
@@ -1077,8 +1081,10 @@ export async function runDailyAlertsJob(options?: { skipEmailSending?: boolean; 
       count: number;
     }> = [];
 
-    if (options?.skipEmailSending) {
-      console.log(`⏭️ [skipEmailSending=true] Skipping consolidated email dispatch (${groupKeys.length} already processed).`);
+    // Per JJM SWSM policy: Daily alerts cron must NOT send alerts to DE, AE, SE, EE, CE, MS, PS
+    const allowEngineerEmailSending = options?.skipEmailSending === false && process.env.ENABLE_LEGACY_ENGINEER_ALERTS === "true";
+    if (!allowEngineerEmailSending) {
+      console.log(`⏭️ [Notice] Alert emails to DE/AE/EE/SE/CE/MS/PS disabled (${groupKeys.length} engineer recipients withheld; engineer alerts are handled via Alert Tracker).`);
     } else {
       console.log(`📧 Preparing to send ${groupKeys.length} consolidated alert emails...`);
 
@@ -1241,8 +1247,10 @@ export async function runDailyAlertsJob(options?: { skipEmailSending?: boolean; 
 
     // Send the consolidated SMS alerts
     const mobiles = Object.keys(smsToSend);
-    if (options?.skipSmsSending) {
-      console.log(`⏭️ [skipSmsSending=true] Skipping SMS dispatch (${mobiles.length} recipients already processed).`);
+    // Per JJM SWSM policy: Daily alerts cron must NOT send alerts to DE, AE, SE, EE, CE, MS, PS
+    const allowEngineerSmsSending = options?.skipSmsSending === false && process.env.ENABLE_LEGACY_ENGINEER_ALERTS === "true";
+    if (!allowEngineerSmsSending) {
+      console.log(`⏭️ [Notice] Alert SMS to DE/AE/EE/SE/CE/MS/PS disabled (${mobiles.length} engineer recipients withheld; engineer alerts are handled via Alert Tracker).`);
     } else if (mobiles.length > 0) {
       console.log(`📱 Preparing to send ${mobiles.length} alert SMS messages...`);
       for (const mobile of mobiles) {
