@@ -155,7 +155,7 @@ router.get("/", async (req, res) => {
     if (scope.isEngineer) {
       const allowedIds = new Set(scope.schemeIds);
       const allowedNames = new Set(scope.schemeNames);
-      chlorineData = chlorineData.filter(item => 
+      chlorineData = chlorineData.filter(item =>
         (item.scheme_id && allowedIds.has(item.scheme_id)) ||
         (item.scheme_name && allowedNames.has(item.scheme_name))
       );
@@ -1584,8 +1584,8 @@ router.get("/export/historical", async (req, res) => {
 
     // Build header row
     const headerRow = [
-      'Scheme ID', 'Scheme Name', 'Village Name', 'ESR Name',
       'Region', 'Circle', 'Division', 'Sub Division', 'Block',
+      'Scheme ID', 'Scheme Name', 'Village Name', 'ESR Name',
       ...sortedDates
     ];
 
@@ -3587,7 +3587,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
           { header: 'Block', key: 'block', width: 20 },
           { header: 'Scheme ID', key: 'scheme_id', width: 20 },
           { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+          { header: 'Owner', key: 'owner', width: 15 },
           { header: 'Village', key: 'village_name', width: 25 },
           { header: 'Population', key: 'population', width: 15 },
           { header: 'LPCD Value', key: 'lpcd_value', width: 15 },
@@ -3603,7 +3603,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
           { header: 'Block', key: 'block', width: 20 },
           { header: 'Scheme ID', key: 'scheme_id', width: 20 },
           { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+          { header: 'Owner', key: 'owner', width: 15 },
           { header: 'Village', key: 'village_name', width: 25 },
           { header: 'ESR Name', key: 'esr_name', width: 25 },
           { header: 'Status', key: 'chlorine_status', width: 15 },
@@ -3617,7 +3617,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
           { header: 'Block', key: 'block', width: 20 },
           { header: 'Scheme ID', key: 'scheme_id', width: 20 },
           { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+          { header: 'Owner', key: 'owner', width: 15 },
           { header: 'Village', key: 'village_name', width: 25 },
           { header: 'ESR Name', key: 'esr_name', width: 25 },
           { header: 'Status', key: 'chlorine_status', width: 15 },
@@ -3634,7 +3634,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
           { header: 'Block', key: 'block', width: 20 },
           { header: 'Scheme ID', key: 'scheme_id', width: 20 },
           { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+          { header: 'Owner', key: 'owner', width: 15 },
           { header: 'Village', key: 'village_name', width: 25 },
           { header: 'ESR Name', key: 'esr_name', width: 25 },
           { header: 'Chlorine (mg/l)', key: 'chlorine_value', width: 18 },
@@ -3663,7 +3663,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
             block: row.block,
             scheme_id: row.scheme_id,
             scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+            owner: row.agency_type || 'N/A',
             village_name: row.village_name,
             population: row.population,
             lpcd_value: row.lpcd_value !== null ? Number(row.lpcd_value).toFixed(2) : 'N/A',
@@ -3679,7 +3679,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
             block: row.block,
             scheme_id: row.scheme_id,
             scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+            owner: row.agency_type || 'N/A',
             last_seen: row.last_seen || 'N/A',
             dashboard_url: row.dashboard_url || 'N/A',
           });
@@ -3692,7 +3692,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
             block: row.block,
             scheme_id: row.scheme_id,
             scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+            owner: row.agency_type || 'N/A',
             village_name: row.village_name,
             esr_name: row.esr_name,
             chlorine_status: row.chlorine_status,
@@ -3709,7 +3709,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
             block: row.block,
             scheme_id: row.scheme_id,
             scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+            owner: row.agency_type || 'N/A',
             village_name: row.village_name,
             esr_name: row.esr_name,
             chlorine_value: row.chlorine_value !== null ? Number(row.chlorine_value).toFixed(2) : 'N/A',
@@ -4434,7 +4434,7 @@ router.get("/lpcd/day-wise-villages-export/:metric/:days", async (req, res) => {
         { header: 'Block', key: 'block', width: 20 },
         { header: 'Scheme ID', key: 'scheme_id', width: 15 },
         { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+        { header: 'Owner', key: 'owner', width: 15 },
         { header: 'Village', key: 'village_name', width: 25 },
         { header: 'Population', key: 'population', width: 12 },
         { header: 'Latest LPCD', key: 'latest_lpcd_value', width: 12 },
@@ -4460,7 +4460,7 @@ router.get("/lpcd/day-wise-villages-export/:metric/:days", async (req, res) => {
           block: row.block,
           scheme_id: row.scheme_id,
           scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+          owner: row.agency_type || 'N/A',
           village_name: row.village_name,
           population: row.population || 'N/A',
           latest_lpcd_value: row.latest_lpcd_value !== null ? Number(row.latest_lpcd_value).toFixed(1) : 'N/A',
@@ -4625,7 +4625,7 @@ router.get("/lpcd/region-comparison-total-export", async (req, res) => {
           { header: 'Block', key: 'block', width: 20 },
           { header: 'Scheme ID', key: 'scheme_id', width: 15 },
           { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+          { header: 'Owner', key: 'owner', width: 15 },
           { header: 'Village', key: 'village_name', width: 25 },
           { header: 'Population', key: 'population', width: 12 },
           { header: 'Latest LPCD', key: 'latest_lpcd_value', width: 12 },
@@ -4647,7 +4647,7 @@ router.get("/lpcd/region-comparison-total-export", async (req, res) => {
             block: row.block,
             scheme_id: row.scheme_id,
             scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+            owner: row.agency_type || 'N/A',
             village_name: row.village_name,
             population: row.population || 'N/A',
             latest_lpcd_value: row.latest_lpcd_value !== null ? Number(row.latest_lpcd_value).toFixed(1) : 'N/A',
@@ -5373,7 +5373,7 @@ router.get("/lpcd/export/:statisticType", async (req, res) => {
           { header: 'Block', key: 'block', width: 20 },
           { header: 'Scheme ID', key: 'scheme_id', width: 15 },
           { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+          { header: 'Owner', key: 'owner', width: 15 },
           { header: 'Village', key: 'village_name', width: 25 },
           { header: 'ESR Name', key: 'esr_name', width: 25 },
           { header: 'Flow Meter Status', key: 'flow_meter_status', width: 18 },
@@ -5390,7 +5390,7 @@ router.get("/lpcd/export/:statisticType", async (req, res) => {
           { header: 'Block', key: 'block', width: 20 },
           { header: 'Scheme ID', key: 'scheme_id', width: 15 },
           { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+          { header: 'Owner', key: 'owner', width: 15 },
           { header: 'Village', key: 'village_name', width: 25 },
           { header: 'Population', key: 'population', width: 12 },
           { header: 'Days Below 55', key: 'consecutive_days', width: 15 },
@@ -5404,7 +5404,7 @@ router.get("/lpcd/export/:statisticType", async (req, res) => {
           { header: 'Block', key: 'block', width: 20 },
           { header: 'Scheme ID', key: 'scheme_id', width: 15 },
           { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+          { header: 'Owner', key: 'owner', width: 15 },
           { header: 'Village', key: 'village_name', width: 25 },
           { header: 'Population', key: 'population', width: 12 },
           { header: 'LPCD (Day 7)', key: 'lpcd_value_day7', width: 15 },
@@ -5430,7 +5430,7 @@ router.get("/lpcd/export/:statisticType", async (req, res) => {
           block: row.block,
           scheme_id: row.scheme_id,
           scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+          owner: row.agency_type || 'N/A',
           village_name: row.village_name,
           esr_name: row.esr_name || 'N/A',
           flow_meter_status: row.flow_meter_status || 'N/A',
@@ -5891,7 +5891,7 @@ router.get("/scheme-lpcd/details/:statisticType", async (req, res) => {
           block: row.block,
           scheme_id: row.scheme_id,
           scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+          owner: row.agency_type || 'N/A',
           total_population: parseInt(row.total_population) || 0,
           total_villages: parseInt(row.total_villages) || 0,
           villages_below_55: parseInt(row.villages_below_55) || 0,
@@ -6156,7 +6156,7 @@ router.get("/scheme-lpcd/details-export/:statisticType", async (req, res) => {
         { header: 'Block', key: 'block', width: 20 },
         { header: 'Scheme ID', key: 'scheme_id', width: 15 },
         { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+        { header: 'Owner', key: 'owner', width: 15 },
         { header: 'Total Population', key: 'total_population', width: 15 },
         { header: 'Total Villages', key: 'total_villages', width: 12 },
         { header: 'Villages >55', key: 'villages_above_55', width: 12 },
@@ -6184,7 +6184,7 @@ router.get("/scheme-lpcd/details-export/:statisticType", async (req, res) => {
           block: row.block,
           scheme_id: row.scheme_id,
           scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+          owner: row.agency_type || 'N/A',
           total_population: row.total_population || 0,
           total_villages: row.total_villages || 0,
           villages_above_55: row.villages_above_55 || 0,
@@ -6390,7 +6390,7 @@ router.get("/scheme-lpcd/division-details/:division/:metric", async (req, res) =
           block: row.block,
           scheme_id: row.scheme_id,
           scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+          owner: row.agency_type || 'N/A',
           total_population: parseInt(row.total_population) || 0,
           total_villages: parseInt(row.total_villages) || 0,
           villages_below_55: parseInt(row.villages_below_55) || 0,
@@ -6513,7 +6513,7 @@ router.get("/scheme-lpcd/division-details-export/:division/:metric", async (req,
         { header: 'Block', key: 'block', width: 20 },
         { header: 'Scheme ID', key: 'scheme_id', width: 15 },
         { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+        { header: 'Owner', key: 'owner', width: 15 },
         { header: 'Total Population', key: 'total_population', width: 15 },
         { header: 'Total Villages', key: 'total_villages', width: 12 },
         { header: 'Villages >55', key: 'villages_above_55', width: 12 },
@@ -6540,7 +6540,7 @@ router.get("/scheme-lpcd/division-details-export/:division/:metric", async (req,
           block: row.block,
           scheme_id: row.scheme_id,
           scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+          owner: row.agency_type || 'N/A',
           total_population: row.total_population || 0,
           total_villages: row.total_villages || 0,
           villages_above_55: row.villages_above_55 || 0,
@@ -7044,7 +7044,7 @@ router.get("/scheme-lpcd/day-wise-schemes/:metric/:days", async (req, res) => {
           block: row.block,
           scheme_id: row.scheme_id,
           scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+          owner: row.agency_type || 'N/A',
           total_population: parseInt(row.total_population) || 0,
           total_villages: parseInt(row.total_villages) || 0,
           consecutive_days: parseInt(row.consecutive_days) || 0,
@@ -7223,7 +7223,7 @@ router.get("/scheme-lpcd/day-wise-schemes-export/:metric/:days", async (req, res
         { header: 'Block', key: 'block', width: 20 },
         { header: 'Scheme ID', key: 'scheme_id', width: 15 },
         { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+        { header: 'Owner', key: 'owner', width: 15 },
         { header: 'Total Population', key: 'total_population', width: 15 },
         { header: 'Total Villages', key: 'total_villages', width: 12 },
         { header: 'Consecutive Days', key: 'consecutive_days', width: 15 },
@@ -7249,7 +7249,7 @@ router.get("/scheme-lpcd/day-wise-schemes-export/:metric/:days", async (req, res
           block: row.block,
           scheme_id: row.scheme_id,
           scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+          owner: row.agency_type || 'N/A',
           total_population: row.total_population || 0,
           total_villages: row.total_villages || 0,
           consecutive_days: row.consecutive_days || 0,
@@ -7419,7 +7419,7 @@ router.get("/scheme-lpcd/region-comparison-schemes/:category", async (req, res) 
         const metric = category.replace('weekly_', '');
         let havingCondition = '1=1';
         const avgCalc = `SUM(COALESCE(NULLIF(TRIM(lpcd_value::text), '')::numeric, 0)) / ${dateList.length}`;
-        
+
         if (metric === 'above_55') {
           havingCondition = `(${avgCalc}) >= 55`;
         } else if (metric === 'below_55') {
@@ -7559,7 +7559,7 @@ router.get("/scheme-lpcd/region-comparison-schemes/:category", async (req, res) 
           ${metricCondition}
           ORDER BY region, scheme_name, block
         `;
-        
+
         // Update the params variable that will be used in client.query
         params.length = 0; // Clear the outer params array
         params.push(...currentParams);
@@ -7583,7 +7583,7 @@ router.get("/scheme-lpcd/region-comparison-schemes/:category", async (req, res) 
           block: row.block,
           scheme_id: row.scheme_id,  // Added for issue matching
           scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+          owner: row.agency_type || 'N/A',
           total_population: parseInt(row.total_population) || 0,
           total_villages: parseInt(row.total_villages) || 0,
           lpcd_value: row.lpcd_value ? parseFloat(row.lpcd_value) : null,
@@ -7798,7 +7798,7 @@ router.get("/scheme-lpcd/region-comparison-schemes-export-current/:category", as
         { header: 'Block', key: 'block', width: 15 },
         { header: 'Scheme ID', key: 'scheme_id', width: 15 },
         { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+        { header: 'Owner', key: 'owner', width: 15 },
         { header: 'Total Pop', key: 'total_population', width: 12 },
         { header: 'Villages', key: 'total_villages', width: 10 },
         { header: 'LPCD', key: 'lpcd_value', width: 10 },
@@ -7817,7 +7817,7 @@ router.get("/scheme-lpcd/region-comparison-schemes-export-current/:category", as
           block: row.block,
           scheme_id: row.scheme_id,
           scheme_name: row.scheme_name,
-        owner: row.agency_type || 'N/A',
+          owner: row.agency_type || 'N/A',
           total_population: parseInt(row.total_population) || 0,
           total_villages: parseInt(row.total_villages) || 0,
           lpcd_value: row.lpcd_value ? parseFloat(row.lpcd_value) : null,
@@ -8063,7 +8063,7 @@ router.get("/scheme-lpcd/region-comparison-schemes-export/:category/:day", async
         { header: 'Block', key: 'block', width: 20 },
         { header: 'Scheme ID', key: 'scheme_id', width: 15 },
         { header: 'Scheme Name', key: 'scheme_name', width: 30 },
-      { header: 'Owner', key: 'owner', width: 15 },
+        { header: 'Owner', key: 'owner', width: 15 },
         { header: 'Total Population', key: 'total_population', width: 15 },
         { header: 'Total Villages', key: 'total_villages', width: 12 },
         { header: 'Consecutive Days', key: 'consecutive_days', width: 15 },
