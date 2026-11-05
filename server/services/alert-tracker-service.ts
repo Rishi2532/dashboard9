@@ -1,3 +1,6 @@
+import fs from "fs";
+import path from "path";
+import dotenv from "dotenv";
 import { getDB } from "../db";
 import { sql } from "drizzle-orm";
 import cron from "node-cron";
@@ -97,6 +100,86 @@ let lastCronRunAt: string | null = null;
 let lastCronResult: any = null;
 let isCronRunning = false;
 let isTableInitialized = false;
+let alertTrackerDispatchedDate: string | null = null;
+let alertTrackerHeartbeatInterval: NodeJS.Timeout | null = null;
+let isEscalationRunning = false;
+
+/**
+ * Returns current IST time components with high precision
+ */
+export function getIstTimeParts() {
+  const now = new Date();
+  const dateStr = now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); // "YYYY-MM-DD"
+  const parts = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+    weekday: "short",
+    day: "numeric",
+    hour12: false,
+  }).formatToParts(now);
+
+  let hour = 0;
+  let minute = 0;
+  let second = 0;
+  let weekday = "";
+  let dayOfMonth = 1;
+  for (const p of parts) {
+    if (p.type === "hour") hour = parseInt(p.value, 10);
+    if (p.type === "minute") minute = parseInt(p.value, 10);
+    if (p.type === "second") second = parseInt(p.value, 10);
+    if (p.type === "weekday") weekday = p.value;
+    if (p.type === "day") dayOfMonth = parseInt(p.value, 10);
+  }
+
+  const displayStr = now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+  return { dateStr, hour, minute, second, displayStr, weekday, dayOfMonth };
+}
+
+/**
+ * Dynamically retrieves Alert Tracker cron schedule from .env or environment
+ */
+export function getAlertTrackerSchedule(): { rawExpression: string; targetHour: number; targetMinute: number } {
+  let rawExpression = process.env.ALERT_TRACKER_CRON_SCHEDULE || process.env.DAILY_ALERTS_CRON_SCHEDULE || "45 10 * * *";
+  try {
+    const envPath = path.resolve(process.cwd(), ".env");
+    if (fs.existsSync(envPath)) {
+      const content = fs.readFileSync(envPath, "utf-8");
+      const parsed = dotenv.parse(content);
+      if (parsed.ALERT_TRACKER_CRON_SCHEDULE) {
+        rawExpression = parsed.ALERT_TRACKER_CRON_SCHEDULE;
+      }
+    }
+  } catch (e) {
+    // fallback
+  }
+  const cronExpression = rawExpression.replace(/^['"]+|['"]+$/g, "").trim();
+  const parts = cronExpression.split(/\s+/);
+  const targetMinute = parseInt(parts[0], 10) || 0;
+  const targetHour = parseInt(parts[1], 10) || 10;
+  return { rawExpression: cronExpression, targetHour, targetMinute };
+}
+
+/**
+ * Checks database to see if Alert Tracker alerts have already been sent today
+ */
+export async function hasAlertTrackerSentToday(targetDateStr?: string): Promise<boolean> {
+  try {
+    const db = await getDB();
+    const dateToCheck = targetDateStr || getIstTimeParts().dateStr;
+    const res: any = await db.execute(sql`
+      SELECT COUNT(*)::int as count 
+      FROM alert_tracker_logs 
+      WHERE sent_date = ${dateToCheck}::date
+    `);
+    const count = parseInt(res.rows?.[0]?.count || "0", 10);
+    return count > 0;
+  } catch (err) {
+    console.warn("⚠️ Could not check today's alert tracker logs count in DB:", err);
+    return false;
+  }
+}
 
 /**
  * Ensures alert_tracker_logs table and indexes exist
@@ -1203,7 +1286,59 @@ export async function runDailyAlertTrackerEscalation(options?: {
   await ensureAlertTrackerTables();
   const db = await getDB();
   const dryRun = options?.dryRun ?? false;
-  const { isoDate, displayDate, dayIdx, alertDateObj } = getTelemetryDayIndex(options?.targetDate);
+
+  let effectiveTargetDate = options?.targetDate;
+  if (!effectiveTargetDate) {
+    const defaultMeta = getTelemetryDayIndex();
+    try {
+      const checkRes: any = await db.execute(sql`
+        SELECT 
+          (SELECT COUNT(*) FROM water_scheme_data_history WHERE data_date = ${defaultMeta.evalHistoryStr}) as eval_lpcd_cnt,
+          (SELECT COUNT(*) FROM pressure_history WHERE pressure_date = ${defaultMeta.evalHistoryStr}) as eval_pres_cnt,
+          (SELECT COUNT(*) FROM chlorine_history WHERE chlorine_date = ${defaultMeta.evalHistoryStr}) as eval_chl_cnt;
+      `);
+      const evalCnt = Number(checkRes.rows?.[0]?.eval_lpcd_cnt || 0) + 
+                      Number(checkRes.rows?.[0]?.eval_pres_cnt || 0) + 
+                      Number(checkRes.rows?.[0]?.eval_chl_cnt || 0);
+
+      if (evalCnt > 0) {
+        effectiveTargetDate = defaultMeta.isoDate;
+      } else {
+        // Telemetry for yesterday not ingested yet: find latest available telemetry date
+        const latestRes: any = await db.execute(sql`
+          SELECT COALESCE(
+            (SELECT lpcd_date_day7 FROM water_scheme_data WHERE lpcd_date_day7 IS NOT NULL AND TRIM(lpcd_date_day7) != '' LIMIT 1),
+            (SELECT data_date FROM water_scheme_data_history ORDER BY id DESC LIMIT 1),
+            (SELECT chlorine_date_day_7 FROM chlorine_data WHERE chlorine_date_day_7 IS NOT NULL AND TRIM(chlorine_date_day_7) != '' LIMIT 1),
+            (SELECT pressure_date_day_7 FROM pressure_data WHERE pressure_date_day_7 IS NOT NULL AND TRIM(pressure_date_day_7) != '' LIMIT 1)
+          ) as latest_history_date;
+        `);
+        const rawDate = String(latestRes.rows?.[0]?.latest_history_date || '').trim();
+        const parts = rawDate.split(/[-/]/);
+        if (parts.length === 2) {
+          const day = parseInt(parts[0], 10);
+          const monStr = parts[1];
+          const monIdx = MONTHS_SHORT.findIndex(x => x.toLowerCase() === monStr.toLowerCase());
+          if (monIdx !== -1 && day > 0 && day <= 31) {
+            const year = new Date().getFullYear();
+            const evalDate = new Date(Date.UTC(year, monIdx, day));
+            // Alert date is evalDate + 1 day
+            const alertDate = new Date(evalDate.getTime() + 86400000);
+            effectiveTargetDate = `${alertDate.getUTCFullYear()}-${String(alertDate.getUTCMonth() + 1).padStart(2, '0')}-${String(alertDate.getUTCDate()).padStart(2, '0')}`;
+            console.log(`[AlertTracker] Yesterday (${defaultMeta.evalHistoryStr}) has no telemetry yet. Auto-fallback to latest available telemetry date: ${rawDate} -> Alert date: ${effectiveTargetDate}`);
+          }
+        }
+        if (!effectiveTargetDate) {
+          effectiveTargetDate = defaultMeta.isoDate;
+        }
+      }
+    } catch (checkErr) {
+      console.warn("Error checking telemetry data availability, using default:", checkErr);
+      effectiveTargetDate = defaultMeta.isoDate;
+    }
+  }
+
+  const { isoDate, displayDate, dayIdx, alertDateObj } = getTelemetryDayIndex(effectiveTargetDate);
 
   console.log(`[AlertTracker] Running daily alert evaluation for date: ${isoDate} (dryRun=${dryRun})`);
 
@@ -1542,43 +1677,132 @@ export async function runDailyAlertTrackerEscalation(options?: {
 }
 
 /**
+ * Safely executes Alert Tracker escalation job and notifications.
+ * Enforces deduplication per IST calendar date and prevents concurrent execution.
+ */
+export async function triggerAlertTrackerIfDue(triggerSource: string, force: boolean = false): Promise<boolean> {
+  const { dateStr, hour, minute, displayStr } = getIstTimeParts();
+
+  if (isEscalationRunning) {
+    console.log(`⏳ [AlertTracker] Escalation job is currently already in progress. Skipping trigger (${triggerSource}).`);
+    return false;
+  }
+
+  const isManualOrForced = force || triggerSource === "manual" || process.env.FORCE_DAILY_ALERTS === "true";
+
+  if (!isManualOrForced) {
+    if (alertTrackerDispatchedDate === dateStr) {
+      return false;
+    }
+    const alreadySentToday = await hasAlertTrackerSentToday(dateStr);
+    if (alreadySentToday) {
+      alertTrackerDispatchedDate = dateStr;
+      console.log(`ℹ️ [AlertTracker Engine] Alerts have already been dispatched for ${dateStr}. Skipping trigger. (Set FORCE_DAILY_ALERTS=true to resend)`);
+      return false;
+    }
+  } else if (process.env.FORCE_DAILY_ALERTS === "true") {
+    // When forced via .env, ensure the 30-second heartbeat does not re-fire repeatedly within the same 15-minute window on the same day
+    if (triggerSource === "precision-heartbeat" && alertTrackerDispatchedDate === dateStr) {
+      return false;
+    }
+  }
+
+  isEscalationRunning = true;
+  console.log(`\n============================================================`);
+  console.log(`🚀 [AlertTracker Engine] Initiating Alert Tracker evaluation & escalation (Trigger: ${triggerSource})`);
+  console.log(`   Time: ${displayStr} IST | Date: ${dateStr}`);
+  console.log(`============================================================\n`);
+
+  try {
+    alertTrackerDispatchedDate = dateStr;
+    await runDailyAlertTrackerEscalation();
+    console.log(`✅ [AlertTracker Engine] Scheduled dispatch completed for ${dateStr}. Next automatic run will occur tomorrow.`);
+    return true;
+  } catch (err) {
+    console.error("❌ [AlertTracker Engine] Error during escalation dispatch:", err);
+    return false;
+  } finally {
+    isEscalationRunning = false;
+  }
+}
+
+/**
  * Returns current schedule status for Alert Tracker
  */
 export async function getAlertTrackerCronStatus() {
-  const rawSchedule = (process.env.ALERT_TRACKER_CRON_SCHEDULE || process.env.DAILY_ALERTS_CRON_SCHEDULE || "45 10 * * *").replace(/^['"]+|['"]+$/g, '').trim();
+  const schedule = getAlertTrackerSchedule();
+  const ist = getIstTimeParts();
   return {
     status: isCronRunning ? "active" : "idle",
     lastRun: lastCronRunAt,
     lastResult: lastCronResult,
-    schedule: `Daily at ${rawSchedule} IST`,
+    lastDispatchedDate: alertTrackerDispatchedDate,
+    currentDateIST: ist.dateStr,
+    currentTimeIST: ist.displayStr,
+    isEscalationRunning,
+    schedule: `Daily at ${schedule.targetHour.toString().padStart(2, '0')}:${schedule.targetMinute.toString().padStart(2, '0')} IST (Pattern: "${schedule.rawExpression}")`,
   };
 }
 
 /**
- * Starts the daily Alert Tracker & EE Escalation Cron
+ * Starts the daily Alert Tracker & EE Escalation Cron with 30s precision heartbeat
  */
 export function startAlertTrackerEscalationCron() {
-  if (isCronRunning) return;
-  const rawSchedule = (process.env.ALERT_TRACKER_CRON_SCHEDULE || process.env.DAILY_ALERTS_CRON_SCHEDULE || "45 10 * * *").replace(/^['"]+|['"]+$/g, '').trim();
-  
+  const schedule = getAlertTrackerSchedule();
+
+  console.log(`⏰ Alert Tracker & EE Escalation scheduled for ${schedule.targetHour.toString().padStart(2, '0')}:${schedule.targetMinute.toString().padStart(2, '0')} IST daily (Pattern: "${schedule.rawExpression}")`);
+
+  // 1. Primary Precision Heartbeat: Checks every 30 seconds
+  // Guarantees execution even if node-cron drifts or sleeps, and automatically triggers daily!
+  if (alertTrackerHeartbeatInterval) {
+    clearInterval(alertTrackerHeartbeatInterval);
+  }
+
+  alertTrackerHeartbeatInterval = setInterval(async () => {
+    try {
+      const sched = getAlertTrackerSchedule();
+      const { dateStr, hour, minute } = getIstTimeParts();
+
+      // Check if current IST time matches target hour and is within a 15-minute dispatch window
+      const isTargetWindow = (hour === sched.targetHour && minute >= sched.targetMinute && minute <= sched.targetMinute + 15);
+
+      if (isTargetWindow && alertTrackerDispatchedDate !== dateStr) {
+        await triggerAlertTrackerIfDue("precision-heartbeat");
+      }
+    } catch (hbErr) {
+      console.error("⚠️ Error in Alert Tracker precision heartbeat:", hbErr);
+    }
+  }, 30000); // 30 seconds ticker
+
+  // 2. Secondary redundant node-cron scheduler
   try {
     cron.schedule(
-      rawSchedule,
+      schedule.rawExpression,
       async () => {
-        try {
-          console.log(`⏰ [AlertTracker Cron] Triggering scheduled daily alert tracker evaluation for ${rawSchedule} IST`);
-          await runDailyAlertTrackerEscalation();
-        } catch (err) {
-          console.error("[AlertTracker Cron] Scheduled job failed:", err);
-        }
+        console.log(`⏰ [node-cron Triggered] Scheduled tick fired for Alert Tracker.`);
+        await triggerAlertTrackerIfDue("node-cron");
       },
       {
         timezone: "Asia/Kolkata",
       }
     );
     isCronRunning = true;
-    console.log(`✅ Alert Tracker & EE Escalation Cron initialized (Pattern: "${rawSchedule}" IST)`);
+    console.log(`✅ Alert Tracker & EE Escalation Cron initialized (Pattern: "${schedule.rawExpression}" IST)`);
   } catch (cronErr) {
-    console.error("⚠️ Failed to initialize Alert Tracker cron schedule:", cronErr);
+    console.warn("⚠️ node-cron schedule setup warning for Alert Tracker:", cronErr);
   }
+
+  // 3. Initial startup check: if server starts within target window and alerts not sent yet today, catch up!
+  setTimeout(async () => {
+    try {
+      const sched = getAlertTrackerSchedule();
+      const { dateStr, hour, minute } = getIstTimeParts();
+      if (hour === sched.targetHour && minute >= sched.targetMinute && minute <= sched.targetMinute + 15) {
+        console.log(`⏰ [Server Startup] Detected current time within Alert Tracker window (${sched.targetHour}:${sched.targetMinute}). Verifying if today's alerts were sent...`);
+        await triggerAlertTrackerIfDue("startup-catchup");
+      }
+    } catch (startupErr) {
+      console.warn("⚠️ Startup Alert Tracker catchup check warning:", startupErr);
+    }
+  }, 8000);
 }
