@@ -384,6 +384,15 @@ export default function IssueReportingForm() {
         enabled: !!watchSchemeId && (watchLevel === "Scheme" || (watchLevel === "Village" && !!watchVillageName) || (watchLevel === "ESR" && !!watchEsrName)),
     });
 
+    const parsedStatusValue = currentStatus?.value !== undefined && currentStatus?.value !== null
+        ? Number(currentStatus.value)
+        : NaN;
+    const isVillageLpcdAboveThreshold =
+        watchLevel === "Village" &&
+        !!currentStatus &&
+        !Number.isNaN(parsedStatusValue) &&
+        parsedStatusValue >= 55;
+
     const { data: regions, isLoading: isLoadingRegions } = useQuery<{ region: string }[]>({
         queryKey: ["issue-reporting", "regions"],
         queryFn: () => apiRequest("/api/issue-reporting/regions"),
@@ -553,6 +562,15 @@ export default function IssueReportingForm() {
     };
 
     const onSubmit = (values: IssueFormValues) => {
+        if (isVillageLpcdAboveThreshold) {
+            toast({
+                title: "Submission Not Allowed",
+                description: "Issues cannot be submitted when Village LPCD is 55 or above.",
+                variant: "destructive",
+            });
+            return;
+        }
+
         const effectiveAgency = values.agency_issue_type === "Other"
             ? (values.agency_issue_other?.trim() || "")
             : (values.agency_issue_type || "");
@@ -809,10 +827,22 @@ export default function IssueReportingForm() {
                                         </div>
                                     )}
 
+                                    {isVillageLpcdAboveThreshold && (
+                                        <div className="p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-start gap-3">
+                                            <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                                            <div className="text-sm">
+                                                <p className="font-semibold">Issue Reporting Not Required</p>
+                                                <p className="text-emerald-700">
+                                                    This village is currently achieving 55 LPCD or above. Issues can only be submitted for villages with LPCD below 55.
+                                                </p>
+                                            </div>
+                                        </div>
+                                    )}
+
 
 
                                     {/* Issue Selection Sections: Agency Issue Options & Department Issue Options */}
-                                    {currentStatus && (
+                                    {currentStatus && !isVillageLpcdAboveThreshold && (
                                         <div className="space-y-6 pt-2">
                                             {/* Section 1: Agency Issue Options */}
                                             <div className="p-5 bg-gradient-to-br from-blue-50/40 via-white to-blue-50/20 rounded-xl border border-blue-200/80 shadow-xs space-y-3">
@@ -1000,7 +1030,7 @@ export default function IssueReportingForm() {
                                         </div>
                                     )}
 
-                                    {currentStatus && (
+                                    {currentStatus && !isVillageLpcdAboveThreshold && (
                                         <div className="p-5 bg-gradient-to-br from-amber-50/40 via-white to-amber-50/20 rounded-xl border border-amber-200/80 shadow-xs space-y-2 mb-2">
                                             <div className="flex items-center gap-2">
                                                 <div className="p-1.5 rounded-lg bg-amber-100 text-amber-700">
@@ -1031,7 +1061,7 @@ export default function IssueReportingForm() {
                                         </div>
                                     )}
 
-                                    {currentStatus && (
+                                    {currentStatus && !isVillageLpcdAboveThreshold && (
                                         <Button
                                             type="submit"
                                             className="w-full h-12 text-lg bg-blue-600 hover:bg-blue-700 transition-colors shadow-lg"

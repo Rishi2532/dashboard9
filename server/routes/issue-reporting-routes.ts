@@ -91,6 +91,26 @@ router.get("/esrs", async (req, res) => {
 });
 
 
+/** Fetches the latest Day 7 LPCD value for a village, or null if no record exists. */
+async function getVillageLatestLpcd(db: any, schemeId: string, villageName: string): Promise<number | null> {
+    const results = await db
+        .select({
+            lpcd: waterSchemeData.lpcd_value_day7,
+        })
+        .from(waterSchemeData)
+        .where(
+            and(
+                eq(waterSchemeData.scheme_id, schemeId),
+                eq(waterSchemeData.village_name, villageName)
+            )
+        )
+        .orderBy(desc(waterSchemeData.water_date_day7))
+        .limit(1);
+
+    if (results.length === 0) return null;
+    return results[0].lpcd ? parseFloat(results[0].lpcd.toString()) : 0;
+}
+
 // 4. Get current status (LPCD or Water Consumption)
 router.get("/status", async (req, res) => {
     const { level, schemeId, villageName, esrName } = req.query;
@@ -134,23 +154,9 @@ router.get("/status", async (req, res) => {
         }
         else if (level === "Village" && villageName) {
             console.log(`[STATUS-DEBUG] Fetching for Village: ${villageName}`);
-            // Fetch Day 7 LPCD from waterSchemeData for specific village
-            const results = await db
-                .select({
-                    lpcd: waterSchemeData.lpcd_value_day7,
-                })
-                .from(waterSchemeData)
-                .where(
-                    and(
-                        eq(waterSchemeData.scheme_id, schemeId as string),
-                        eq(waterSchemeData.village_name, villageName as string)
-                    )
-                )
-                .orderBy(desc(waterSchemeData.water_date_day7))
-                .limit(1);
+            const lpcdValue = await getVillageLatestLpcd(db, schemeId as string, villageName as string);
 
-            if (results.length > 0) {
-                const lpcdValue = results[0].lpcd ? parseFloat(results[0].lpcd.toString()) : 0;
+            if (lpcdValue !== null) {
                 const achieved = lpcdValue >= 55;
                 const statusStr = `${lpcdValue} LPCD`;
                 console.log(`[STATUS-DEBUG] Village LPCD=${lpcdValue}, Achieved=${achieved}`);
@@ -238,6 +244,15 @@ router.post("/submit", async (req: any, res) => {
 
         if (!userId) {
             return res.status(401).json({ message: "Unauthorized" });
+        }
+
+        if (req.body.problem_level === "Village" && req.body.scheme_id && req.body.village_name) {
+            const villageLpcd = await getVillageLatestLpcd(db, req.body.scheme_id, req.body.village_name);
+            if (villageLpcd !== null && villageLpcd >= 55) {
+                return res.status(400).json({
+                    message: `Cannot submit an issue for a village with LPCD of 55 or above (current reading: ${villageLpcd} LPCD).`
+                });
+            }
         }
 
         // Fetch user details to persist name
