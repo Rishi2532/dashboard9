@@ -31,9 +31,15 @@ import {
     Search,
     FileWarning,
     FileSpreadsheet,
-    Download
+    Download,
+    Wrench,
+    Building2,
+    X,
+    Calendar,
 } from "lucide-react";
 import { exportIssueReportsToExcel, downloadAllIssueReportsBackend } from "@/lib/issue-reports-export";
+import { IssueDetailsRemarksModal } from "@/components/issue-reporting/IssueDetailsRemarksModal";
+import { getIstDateStr, formatReadableDate, evaluateIssueDeadline } from "@shared/issue-deadline-utils";
 import {
     Command,
     CommandEmpty,
@@ -63,6 +69,50 @@ import { format } from "date-fns";
 
 
 
+// Agency Issue Options
+const AGENCY_ISSUE_OPTIONS = [
+    "Flow meter faulty or requires maintenance.",
+    "Flow meter not transmitting data or communication failure.",
+    "Residual chlorine sensor faulty or requires maintenance.",
+    "Residual chlorine sensor not transmitting data or communication failure.",
+    "Pressure sensor faulty or requires maintenance.",
+    "Pressure sensor not transmitting data or communication failure.",
+    "Residual chlorine sensor is offline or not transmitting data.",
+    "Solar panel or battery is not supplying sufficient power.",
+    "SIM card or network connectivity is unavailable.",
+    "Sensor cable is damaged, disconnected, or stolen.",
+    "Firmware or sensor integration requires an update.",
+    "Meter or sensor installation is incomplete.",
+    "Other",
+] as const;
+
+// Department Issue Options
+const DEPARTMENT_ISSUE_OPTIONS = [
+    "Electricity supply is disconnected due to pending bills.",
+    "Pipeline leakage or damage requiring necessary repairs.",
+    "Water availability is low due to reduced source water level.",
+    "The scheme is operated by the Gram Panchayat or local authority.",
+    "Scheme handover to the responsible authority is pending.",
+    "The water supply scheme has not been fully commissioned.",
+    "Scheme survey, ESR/GSR, or population records require correction.",
+    "Departmental intervention is required to restore scheme operation.",
+    "The site run and trial process is pending.",
+    "Other",
+] as const;
+
+// Helper to strip Verified text, tick mark, and cross mark, leaving only the value
+function cleanStatusValue(status: string | undefined): string {
+    if (!status) return "";
+    return status
+        .replace(/\[VERIFIED\]\s*/gi, "")
+        .replace(/(?:Not\s+)?Achieved:\s*/gi, "")
+        .replace(/Sufficient\s*\(([^)]+)\)/gi, "$1")
+        .replace(/Low Water\s*\(([^)]+)\)/gi, "$1")
+        .replace(/^Status:\s*/gi, "")
+        .replace(/[✅❌⚠️]/g, "")
+        .trim();
+}
+
 // Validation schema
 const issueFormSchema = z.object({
     problem_level: z.enum(["Scheme", "Village", "ESR"]),
@@ -73,7 +123,45 @@ const issueFormSchema = z.object({
     esr_name: z.string().optional(),
     status_value: z.string().min(1, "Status value is required"),
     reason: z.string().optional(),
+    agency_issue_type: z.string().optional(),
+    agency_issue_other: z.string().optional(),
+    department_issue_type: z.string().optional(),
+    department_issue_other: z.string().optional(),
+    expected_resolution_date: z.string().optional(),
     sensor_type: z.string().optional(),
+}).superRefine((data, ctx) => {
+    // 1. Manual entry is required when Other is selected for Agency
+    if (data.agency_issue_type === "Other") {
+        if (!data.agency_issue_other || !data.agency_issue_other.trim()) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["agency_issue_other"],
+                message: "Please describe the custom agency issue.",
+            });
+        }
+    }
+
+    // 2. Manual entry is required when Other is selected for Department
+    if (data.department_issue_type === "Other") {
+        if (!data.department_issue_other || !data.department_issue_other.trim()) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["department_issue_other"],
+                message: "Please describe the custom department issue.",
+            });
+        }
+    }
+
+    // 3. User must select at least one issue option (Agency or Department)
+    const hasAgency = !!data.agency_issue_type && data.agency_issue_type.trim().length > 0;
+    const hasDept = !!data.department_issue_type && data.department_issue_type.trim().length > 0;
+    if (!hasAgency && !hasDept) {
+        ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["agency_issue_type"],
+            message: "Please select at least one Agency or Department issue.",
+        });
+    }
 });
 
 type IssueFormValues = z.infer<typeof issueFormSchema>;
@@ -102,9 +190,12 @@ interface IssueReport {
     esr_name?: string;
     status_value: string;
     reason: string;
+    agency_issue?: string;
+    department_issue?: string;
     sensor_type?: string;
     status: "Active" | "Resolved";
     resolution_remark?: string;
+    expected_resolution_date?: string | null;
     created_at: string;
     resolved_at?: string;
     creator_name?: string;
@@ -237,6 +328,11 @@ export default function IssueReportingForm() {
             esr_name: "",
             status_value: "Pending",
             reason: "",
+            agency_issue_type: "",
+            agency_issue_other: "",
+            department_issue_type: "",
+            department_issue_other: "",
+            expected_resolution_date: "",
         },
     });
 
@@ -245,6 +341,8 @@ export default function IssueReportingForm() {
     const watchSchemeName = form.watch("scheme_name");
     const watchVillageName = form.watch("village_name");
     const watchEsrName = form.watch("esr_name");
+    const watchAgencyType = form.watch("agency_issue_type");
+    const watchDepartmentType = form.watch("department_issue_type");
 
     // Queries
     const { data: schemes, isLoading: isLoadingSchemes } = useQuery<Scheme[]>({
@@ -261,13 +359,13 @@ export default function IssueReportingForm() {
     const { data: esrs, isLoading: isLoadingEsrs } = useQuery<ESR[]>({
         queryKey: ["/api/issue-reporting/esrs", watchSchemeId, watchVillageName, watchSchemeName],
         queryFn: () => {
-             const params = new URLSearchParams();
-             if (watchSchemeId) params.append("schemeId", watchSchemeId);
-             if (watchVillageName) params.append("villageName", watchVillageName);
-             if (watchSchemeName) params.append("schemeName", watchSchemeName);
-             const url = `/api/issue-reporting/esrs?${params.toString()}`;
-             console.log(`Fetching ESRs from: ${url}`);
-             return apiRequest(url);
+            const params = new URLSearchParams();
+            if (watchSchemeId) params.append("schemeId", watchSchemeId);
+            if (watchVillageName) params.append("villageName", watchVillageName);
+            if (watchSchemeName) params.append("schemeName", watchSchemeName);
+            const url = `/api/issue-reporting/esrs?${params.toString()}`;
+            console.log(`Fetching ESRs from: ${url}`);
+            return apiRequest(url);
         },
         enabled: !!watchSchemeId && !!watchVillageName,
     });
@@ -353,7 +451,7 @@ export default function IssueReportingForm() {
 
     // Mutations
     const submitMutation = useMutation({
-        mutationFn: (values: IssueFormValues) =>
+        mutationFn: (values: any) =>
             apiRequest("/api/issue-reporting/submit", {
                 method: "POST",
                 body: JSON.stringify(values),
@@ -362,7 +460,7 @@ export default function IssueReportingForm() {
             console.log("[IssueReporting] Submission successful. Invalidating queries...");
             toast({
                 title: "Issue Reported",
-                description: "The justification has been saved successfully.",
+                description: "The issue report has been saved successfully.",
             });
             form.reset({
                 problem_level: watchLevel, // Keep current level
@@ -371,7 +469,13 @@ export default function IssueReportingForm() {
                 region: form.getValues("region"),
                 village_name: watchLevel === "Scheme" ? "" : watchVillageName,
                 esr_name: watchLevel === "ESR" ? "" : watchEsrName,
+                status_value: "Pending",
                 reason: "",
+                agency_issue_type: "",
+                agency_issue_other: "",
+                department_issue_type: "",
+                department_issue_other: "",
+                expected_resolution_date: "",
             });
 
             await queryClient.resetQueries({ queryKey: ["issue-reporting", "list"] });
@@ -390,37 +494,17 @@ export default function IssueReportingForm() {
         },
     });
 
-    const resolveMutation = useMutation({
-        mutationFn: ({ id, remark }: { id: number; remark: string }) =>
-            apiRequest(`/api/issue-reporting/resolve/${id}`, {
-                method: "PATCH",
-                body: JSON.stringify({ resolution_remark: remark }),
-            }),
-        onSuccess: async (updatedData: IssueReport) => {
-            console.log("[IssueReporting] Resolve successful:", updatedData.id, updatedData.status);
-            toast({
-                title: "Issue Resolved",
-                description: "The issue has been marked as resolved.",
-            });
-
-            // Force refetch list
-            await queryClient.resetQueries({ queryKey: ["issue-reporting", "list"] });
-            await queryClient.refetchQueries({ queryKey: ["issue-reporting", "list"] });
-            // Immediately update all dashboard pages (LPCD, Water, Pressure, Chlorine)
-            await queryClient.invalidateQueries({ queryKey: ["/api/issue-reporting/active"] });
-        },
-    });
+    // State for modal dialog showing Issue Details & Remarks History with Action Taken & Expected Resolution Date
+    const [modalIssue, setModalIssue] = useState<IssueReport | null>(null);
 
     // Effects
     useEffect(() => {
         if (currentStatus) {
             console.log("[IssueReporting] currentStatus received:", currentStatus);
-            // Ensure we never pass undefined/null to setValue
-            const safeStatus = currentStatus.status ? String(currentStatus.status) : "";
-            const safeValue = currentStatus.value ? String(currentStatus.value) : "";
+            const rawStatus = currentStatus.status ? String(currentStatus.status) : "";
+            const safeStatus = cleanStatusValue(rawStatus) || (currentStatus.value !== undefined ? `${currentStatus.value} LPCD` : "");
 
             form.setValue("status_value", safeStatus);
-            // We might also want to keep the raw value access if needed, but form expects string
         }
     }, [currentStatus, form]);
 
@@ -469,7 +553,33 @@ export default function IssueReportingForm() {
     };
 
     const onSubmit = (values: IssueFormValues) => {
-        submitMutation.mutate(values);
+        const effectiveAgency = values.agency_issue_type === "Other"
+            ? (values.agency_issue_other?.trim() || "")
+            : (values.agency_issue_type || "");
+
+        const effectiveDepartment = values.department_issue_type === "Other"
+            ? (values.department_issue_other?.trim() || "")
+            : (values.department_issue_type || "");
+
+        const parts = [];
+        if (effectiveAgency) parts.push(`[Agency]: ${effectiveAgency}`);
+        if (effectiveDepartment) parts.push(`[Department]: ${effectiveDepartment}`);
+        const reasonText = parts.join(" | ") || "Issue reported";
+
+        submitMutation.mutate({
+            problem_level: values.problem_level,
+            region: values.region,
+            scheme_id: values.scheme_id,
+            scheme_name: values.scheme_name,
+            village_name: values.village_name || undefined,
+            esr_name: values.esr_name || undefined,
+            status_value: values.status_value,
+            sensor_type: values.sensor_type || undefined,
+            agency_issue: effectiveAgency || undefined,
+            department_issue: effectiveDepartment || undefined,
+            reason: reasonText,
+            expected_resolution_date: values.expected_resolution_date?.trim() || undefined,
+        });
     };
 
     return (
@@ -506,7 +616,7 @@ export default function IssueReportingForm() {
                     >
                         <div className="flex items-center gap-2">
                             <History className="h-5 w-5" />
-                            Active Issues & Resolution
+                            Active Issues
                         </div>
                     </TabsTrigger>
                 </TabsList>
@@ -516,7 +626,7 @@ export default function IssueReportingForm() {
                         <CardHeader className="bg-blue-50/30 border-b border-blue-100 pb-4">
                             <CardTitle className="text-xl text-blue-800 flex items-center gap-2">
                                 <AlertCircle className="h-5 w-5" />
-                                Submit Justification
+                                Issue Reporting
                             </CardTitle>
                             <CardDescription className="text-blue-600/80">
                                 Select the hierarchy level and provide rationales for non-achievement.
@@ -524,7 +634,7 @@ export default function IssueReportingForm() {
                         </CardHeader>
                         <CardContent className="pt-6">
                             <Form {...form}>
-                                <form onSubmit={form.handleSubmit((data) => submitMutation.mutate(data))} className="space-y-6">
+                                <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                         <FormField
                                             control={form.control}
@@ -691,41 +801,234 @@ export default function IssueReportingForm() {
                                     {/* Status Display */}
                                     {watchSchemeId && currentStatus && (
                                         <div className={`p-4 rounded-lg flex items-center justify-between border-l-4 ${currentStatus.should_require_reason === false ? "bg-green-50 border-green-500 text-green-700" : "bg-red-50 border-red-500 text-red-700"}`}>
-                                            <div className="flex items-center gap-3">
-                                                {currentStatus.should_require_reason === false ? (
-                                                    <CheckCircle2 className="h-5 w-5" />
-                                                ) : (
-                                                    <AlertCircle className="h-5 w-5" />
-                                                )}
-                                                <div>
-                                                    <p className="text-xs uppercase font-bold opacity-70">Current System Reading</p>
-                                                    <p className="text-lg font-bold">{currentStatus.status}</p>
-                                                </div>
+                                            <div>
+                                                <p className="text-xs uppercase font-bold opacity-70">Current System Reading</p>
+                                                <p className="text-lg font-bold">{cleanStatusValue(currentStatus.status)}</p>
                                             </div>
                                             {isFetchingStatus && <Loader2 className="h-5 w-5 animate-spin opacity-50" />}
                                         </div>
                                     )}
 
-                                    {/* Justification Textarea - Always show if status is loaded */}
+
+
+                                    {/* Issue Selection Sections: Agency Issue Options & Department Issue Options */}
                                     {currentStatus && (
-                                        <FormField
-                                            control={form.control}
-                                            name="reason"
-                                            render={({ field }) => (
-                                                <FormItem>
-                                                    <FormLabel>Reason for Non-Achievement / Issue</FormLabel>
-                                                    <FormControl>
-                                                        <Textarea
-                                                            placeholder="Provide a detailed explanation. (Source failure, Pipeline damage, Power outage, etc.)"
-                                                            className="min-h-[120px] border-blue-200 focus:ring-blue-500"
-                                                            {...field}
-                                                            required
-                                                        />
-                                                    </FormControl>
-                                                    <FormMessage />
-                                                </FormItem>
-                                            )}
-                                        />
+                                        <div className="space-y-6 pt-2">
+                                            {/* Section 1: Agency Issue Options */}
+                                            <div className="p-5 bg-gradient-to-br from-blue-50/40 via-white to-blue-50/20 rounded-xl border border-blue-200/80 shadow-xs space-y-3">
+                                                <div className="flex items-center justify-between">
+                                                    <div className="flex items-center gap-2">
+                                                        <div className="p-1.5 rounded-lg bg-blue-100 text-blue-700">
+                                                            <Wrench className="h-4 w-4" />
+                                                        </div>
+                                                        <div>
+                                                            <h3 className="text-base font-bold text-blue-950">Agency Issue Options</h3>
+                                                            <p className="text-xs text-blue-600/80">Select an agency/sensor-related discrepancy</p>
+                                                        </div>
+                                                    </div>
+                                                    {watchAgencyType && (
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="sm"
+                                                            onClick={() => {
+                                                                form.setValue("agency_issue_type", "");
+                                                                form.setValue("agency_issue_other", "");
+                                                                form.clearErrors(["agency_issue_type", "agency_issue_other"]);
+                                                            }}
+                                                            className="h-7 px-2.5 text-xs text-neutral-500 hover:text-red-600 hover:bg-red-50 gap-1"
+                                                            title="Clear Agency Issue selection"
+                                                        >
+                                                            <X className="h-3.5 w-3.5" />
+                                                            Clear
+                                                        </Button>
+                                                    )}
+                                                </div>
+
+                                                <FormField
+                                                    control={form.control}
+                                                    name="agency_issue_type"
+                                                    render={({ field }) => (
+                                                        <FormItem>
+                                                            <Select
+                                                                name="agency_issue_type"
+                                                                value={field.value || ""}
+                                                                onValueChange={(val) => {
+                                                                    field.onChange(val);
+                                                                    form.clearErrors("agency_issue_type");
+                                                                    if (val !== "Other") {
+                                                                        form.setValue("agency_issue_other", "");
+                                                                        form.clearErrors("agency_issue_other");
+                                                                    }
+                                                                }}
+                                                            >
+                                                                <FormControl>
+                                                                    <SelectTrigger id="agency_issue_dropdown" className="border-blue-200 bg-white min-h-[42px] focus:ring-blue-500 text-left">
+                                                                        <SelectValue placeholder="Select an Agency Issue..." />
+                                                                    </SelectTrigger>
+                                                                </FormControl>
+                                                                <SelectContent className="max-h-72">
+                                                                    {AGENCY_ISSUE_OPTIONS.map((opt) => (
+                                                                        <SelectItem key={opt} value={opt} className="py-2 text-sm">
+                                                                            {opt}
+                                                                        </SelectItem>
+                                                                    ))}
+                                                                </SelectContent>
+                                                            </Select>
+                                                            <FormMessage />
+                                                        </FormItem>
+                                                    )}
+                                                />
+
+                                                {/* Revealed Textbox when Other is selected */}
+                                                {watchAgencyType === "Other" && (
+                                                    <FormField
+                                                        control={form.control}
+                                                        name="agency_issue_other"
+                                                        render={({ field }) => (
+                                                            <FormItem className="pt-2 animate-in fade-in slide-in-from-top-2 duration-200">
+                                                                <FormLabel className="text-xs font-semibold text-neutral-700 flex items-center justify-between">
+                                                                    <span>Describe Agency Issue <span className="text-red-500">*</span></span>
+                                                                    <span className="text-xs text-neutral-400 font-normal">Manual Entry</span>
+                                                                </FormLabel>
+                                                                <FormControl>
+                                                                    <Textarea
+                                                                        id="agency_issue_other"
+                                                                        placeholder="Enter detailed description of the agency issue..."
+                                                                        className="min-h-[90px] border-blue-200 bg-white focus-visible:ring-blue-500 resize-y"
+                                                                        {...field}
+                                                                    />
+                                                                </FormControl>
+                                                                <FormMessage />
+                                                            </FormItem>
+                                                        )}
+                                                    />
+                                                )}
+                                            </div>
+
+                                            {/* Section 2: Department Issue Options */}
+                                            <div className="p-5 bg-gradient-to-br from-indigo-50/40 via-white to-indigo-50/20 rounded-xl border border-indigo-200/80 shadow-xs space-y-3">
+                                                <div className="flex items-center justify-between">
+                                                    <div className="flex items-center gap-2">
+                                                        <div className="p-1.5 rounded-lg bg-indigo-100 text-indigo-700">
+                                                            <Building2 className="h-4 w-4" />
+                                                        </div>
+                                                        <div>
+                                                            <h3 className="text-base font-bold text-indigo-950">Department Issue Options</h3>
+                                                            <p className="text-xs text-indigo-600/80">Select a department/civil-related discrepancy</p>
+                                                        </div>
+                                                    </div>
+                                                    {watchDepartmentType && (
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="sm"
+                                                            onClick={() => {
+                                                                form.setValue("department_issue_type", "");
+                                                                form.setValue("department_issue_other", "");
+                                                                form.clearErrors(["department_issue_type", "department_issue_other"]);
+                                                            }}
+                                                            className="h-7 px-2.5 text-xs text-neutral-500 hover:text-red-600 hover:bg-red-50 gap-1"
+                                                            title="Clear Department Issue selection"
+                                                        >
+                                                            <X className="h-3.5 w-3.5" />
+                                                            Clear
+                                                        </Button>
+                                                    )}
+                                                </div>
+
+                                                <FormField
+                                                    control={form.control}
+                                                    name="department_issue_type"
+                                                    render={({ field }) => (
+                                                        <FormItem>
+                                                            <Select
+                                                                name="department_issue_type"
+                                                                value={field.value || ""}
+                                                                onValueChange={(val) => {
+                                                                    field.onChange(val);
+                                                                    form.clearErrors("department_issue_type");
+                                                                    if (val !== "Other") {
+                                                                        form.setValue("department_issue_other", "");
+                                                                        form.clearErrors("department_issue_other");
+                                                                    }
+                                                                }}
+                                                            >
+                                                                <FormControl>
+                                                                    <SelectTrigger id="department_issue_dropdown" className="border-indigo-200 bg-white min-h-[42px] focus:ring-indigo-500 text-left">
+                                                                        <SelectValue placeholder="Select a Department Issue..." />
+                                                                    </SelectTrigger>
+                                                                </FormControl>
+                                                                <SelectContent className="max-h-72">
+                                                                    {DEPARTMENT_ISSUE_OPTIONS.map((opt) => (
+                                                                        <SelectItem key={opt} value={opt} className="py-2 text-sm">
+                                                                            {opt}
+                                                                        </SelectItem>
+                                                                    ))}
+                                                                </SelectContent>
+                                                            </Select>
+                                                            <FormMessage />
+                                                        </FormItem>
+                                                    )}
+                                                />
+
+                                                {/* Revealed Textbox when Other is selected */}
+                                                {watchDepartmentType === "Other" && (
+                                                    <FormField
+                                                        control={form.control}
+                                                        name="department_issue_other"
+                                                        render={({ field }) => (
+                                                            <FormItem className="pt-2 animate-in fade-in slide-in-from-top-2 duration-200">
+                                                                <FormLabel className="text-xs font-semibold text-neutral-700 flex items-center justify-between">
+                                                                    <span>Describe Department Issue <span className="text-red-500">*</span></span>
+                                                                    <span className="text-xs text-neutral-400 font-normal">Manual Entry</span>
+                                                                </FormLabel>
+                                                                <FormControl>
+                                                                    <Textarea
+                                                                        id="department_issue_other"
+                                                                        placeholder="Enter detailed description of the department issue..."
+                                                                        className="min-h-[90px] border-indigo-200 bg-white focus-visible:ring-indigo-500 resize-y"
+                                                                        {...field}
+                                                                    />
+                                                                </FormControl>
+                                                                <FormMessage />
+                                                            </FormItem>
+                                                        )}
+                                                    />
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {currentStatus && (
+                                        <div className="p-5 bg-gradient-to-br from-amber-50/40 via-white to-amber-50/20 rounded-xl border border-amber-200/80 shadow-xs space-y-2 mb-2">
+                                            <div className="flex items-center gap-2">
+                                                <div className="p-1.5 rounded-lg bg-amber-100 text-amber-700">
+                                                    <Calendar className="h-4 w-4" />
+                                                </div>
+                                                <div>
+                                                    <h3 className="text-base font-bold text-amber-950">Expected Resolution Date</h3>
+                                                    <p className="text-xs text-amber-600/80">Specify target deadline by which this issue should be resolved</p>
+                                                </div>
+                                            </div>
+                                            <FormField
+                                                control={form.control}
+                                                name="expected_resolution_date"
+                                                render={({ field }) => (
+                                                    <FormItem className="pt-1">
+                                                        <FormControl>
+                                                            <Input
+                                                                type="date"
+                                                                min={getIstDateStr()}
+                                                                className="bg-white border-amber-200 focus-visible:ring-amber-500 max-w-sm"
+                                                                {...field}
+                                                            />
+                                                        </FormControl>
+                                                        <FormMessage />
+                                                    </FormItem>
+                                                )}
+                                            />
+                                        </div>
                                     )}
 
                                     {currentStatus && (
@@ -821,35 +1124,40 @@ export default function IssueReportingForm() {
                         ) : (
                             issuesList?.map((issue) => (
                                 <IssueItem
-                                    key={`${issue.id}-${issue.status}-${issue.resolved_at}`} // Key by status to force fresh mount on resolve
+                                    key={issue.id}
                                     issue={issue}
-                                    onResolve={(remark) => resolveMutation.mutate({ id: issue.id, remark })}
-                                    isResolving={resolveMutation.isPending}
+                                    onOpenDetails={() => setModalIssue(issue)}
                                 />
                             ))
                         )}
                     </div>
                 </TabsContent>
             </Tabs>
+
+            {/* Modal Dialog for Issue Details & Remarks History with Action Taken & Expected Resolution Date */}
+            {modalIssue && (
+                <IssueDetailsRemarksModal
+                    open={Boolean(modalIssue)}
+                    onOpenChange={(open) => !open && setModalIssue(null)}
+                    title={`Remarks/Issues for ${modalIssue.village_name || modalIssue.scheme_name} (${modalIssue.scheme_name})`}
+                    issues={[modalIssue]}
+                    selectedIssueId={modalIssue.id}
+                    isIssueReportingPage={true}
+                    onIssueUpdated={() => {
+                        queryClient.invalidateQueries({ queryKey: ["issue-reporting", "list"] });
+                        queryClient.invalidateQueries({ queryKey: ["/api/issue-reporting/all"] });
+                    }}
+                />
+            )}
         </div>
     );
 }
 
-
-function IssueItem({ issue, onResolve, isResolving }: { issue: IssueReport; onResolve: (remark: string) => void; isResolving: boolean }) {
-    const [showResolve, setShowResolve] = useState(false);
-    const [remark, setRemark] = useState("");
-
-    // Reset local state when issue resolves
-    useEffect(() => {
-        if (issue.status === "Resolved") {
-            setShowResolve(false);
-            setRemark("");
-        }
-    }, [issue.status]);
+function IssueItem({ issue, onOpenDetails }: { issue: IssueReport; onOpenDetails: () => void }) {
+    const deadline = evaluateIssueDeadline(issue.expected_resolution_date);
 
     return (
-        <Card className={`border-l-4 ${issue.status === "Resolved" ? "border-l-green-500 bg-green-50/10" : "border-l-amber-500 bg-white"} shadow-sm hover:shadow-md transition-all duration-200`}>
+        <Card className={`border-l-4 ${issue.status === "Resolved" ? "border-l-green-500 bg-green-50/10" : "border-l-amber-500 bg-white"} shadow-xs hover:shadow-md transition-all duration-200`}>
             <CardContent className="p-5">
                 <div className="flex flex-col md:flex-row justify-between gap-4">
                     <div className="space-y-3 flex-1">
@@ -898,75 +1206,75 @@ function IssueItem({ issue, onResolve, isResolving }: { issue: IssueReport; onRe
                             )}
                         </div>
 
-                        <div className="bg-neutral-50 p-3 rounded-md border border-neutral-100 mt-2">
-                            <h4 className="text-xs uppercase tracking-wider text-neutral-400 font-bold mb-1.5">Issue Reason</h4>
-                            <p className="text-neutral-700 italic">"{issue.reason}"</p>
-                        </div>
-
-                        <div className="flex items-center gap-2 mt-2 text-xs text-neutral-400 pt-2 border-t border-dashed border-neutral-100">
-                            <span className="font-medium text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-100">
-                                Created By: {issue.creator_name || "Unknown"}
-                            </span>
-                            {issue.resolved_at && (
-                                <span className="flex items-center gap-1 ml-auto">
-                                    Resolved on {new Date(issue.resolved_at).toLocaleDateString()}
-                                </span>
+                        <div className="space-y-2 mt-2">
+                            {issue.agency_issue && (
+                                <div className="bg-blue-50/70 p-3 rounded-lg border border-blue-100">
+                                    <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-blue-700 font-bold mb-1">
+                                        <Wrench className="h-3.5 w-3.5" />
+                                        Agency Issue
+                                    </div>
+                                    <p className="text-sm font-medium text-neutral-850">{issue.agency_issue}</p>
+                                </div>
                             )}
-                        </div>
-                    </div>
-
-                    {!issue.resolved_at && (
-                        <div className="md:w-64 flex-shrink-0 flex flex-col justify-center border-t md:border-t-0 md:border-l border-neutral-100 pt-4 md:pt-0 md:pl-6">
-                            {!showResolve ? (
-                                <Button
-                                    onClick={() => setShowResolve(true)}
-                                    className="w-full bg-white border-2 border-green-600 text-green-700 hover:bg-green-50 font-semibold shadow-sm"
-                                    variant="outline"
-                                >
-                                    <CheckCircle2 className="w-4 h-4 mr-2" />
-                                    Mark as Resolved
-                                </Button>
-                            ) : (
-                                <div className="space-y-3 animate-in fade-in zoom-in-95 duration-200">
-                                    <div className="space-y-1.5">
-                                        <label className="text-xs font-semibold text-neutral-600 ml-1">Resolution Verification</label>
-                                        <Textarea
-                                            id={`resolution-${issue.id}`}
-                                            name="resolution_remark"
-                                            value={remark}
-                                            onChange={(e) => setRemark(e.target.value)}
-                                            placeholder="Describe how this was resolved..."
-                                            className="min-h-[80px] text-sm resize-none focus-visible:ring-green-500 border-green-200"
-                                            autoFocus
-                                        />
-
+                            {issue.department_issue && (
+                                <div className="bg-indigo-50/70 p-3 rounded-lg border border-indigo-100">
+                                    <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-indigo-700 font-bold mb-1">
+                                        <Building2 className="h-3.5 w-3.5" />
+                                        Department Issue
                                     </div>
-                                    <div className="flex gap-2">
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            className="flex-1 text-neutral-500 hover:text-neutral-700 hover:bg-neutral-100"
-                                            onClick={() => setShowResolve(false)}
-                                        >
-                                            Cancel
-                                        </Button>
-                                        <Button
-                                            size="sm"
-                                            className="flex-1 bg-green-600 hover:bg-green-700 text-white shadow-sm"
-                                            onClick={() => onResolve(remark)}
-                                            disabled={!remark.trim() || isResolving}
-                                        >
-                                            {isResolving ? (
-                                                <Loader2 className="w-3 h-3 animate-spin" />
-                                            ) : (
-                                                "Confirm"
-                                            )}
-                                        </Button>
-                                    </div>
+                                    <p className="text-sm font-medium text-neutral-850">{issue.department_issue}</p>
+                                </div>
+                            )}
+                            {!issue.agency_issue && !issue.department_issue && issue.reason && (
+                                <div className="bg-neutral-50 p-3 rounded-md border border-neutral-100">
+                                    <h4 className="text-xs uppercase tracking-wider text-neutral-400 font-bold mb-1.5">Issue Reason</h4>
+                                    <p className="text-neutral-700 italic">"{issue.reason}"</p>
                                 </div>
                             )}
                         </div>
-                    )}
+
+                        <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-neutral-400 pt-2 border-t border-dashed border-neutral-100">
+                            <span className="font-medium text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-100">
+                                Created By: {issue.creator_name || "Unknown"}
+                            </span>
+
+                            {/* Expected Resolution Date info badge */}
+                            <div className="flex items-center gap-1.5 ml-auto">
+                                <Calendar className="w-3.5 h-3.5 text-amber-600" />
+                                <span className="font-medium text-slate-600">Expected Resolution:</span>
+                                <span className="font-bold text-slate-800">
+                                    {deadline.formattedDate || "Not Set"}
+                                </span>
+                                <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${deadline.status === "overdue"
+                                        ? "bg-red-100 text-red-700 border border-red-200"
+                                        : deadline.status === "due_today"
+                                            ? "bg-amber-100 text-amber-800 border border-amber-200"
+                                            : deadline.status === "upcoming"
+                                                ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                                : "bg-slate-100 text-slate-600 border border-slate-200"
+                                        }`}
+                                >
+                                    {deadline.statusLabel}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Action Taken & Issue Details Trigger Button (Replaces Mark as Resolved) */}
+                    <div className="md:w-60 flex-shrink-0 flex flex-col justify-center border-t md:border-t-0 md:border-l border-neutral-100 pt-4 md:pt-0 md:pl-6 space-y-2">
+                        <Button
+                            onClick={onOpenDetails}
+                            className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-xs text-xs"
+                            size="sm"
+                        >
+                            <Wrench className="w-4 h-4 mr-2" />
+                            Action Taken & Details
+                        </Button>
+                        <p className="text-[11px] text-center text-neutral-400">
+                            Record actions & view expected date
+                        </p>
+                    </div>
                 </div>
             </CardContent>
         </Card>
