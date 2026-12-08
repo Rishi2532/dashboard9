@@ -12,7 +12,51 @@ import { sql, and, eq } from "drizzle-orm";
 import { getFilteredSchemeIds, getRollingWindowInfo, getEngineerSchemeScope, getVillageFilterClause, getSchemeVillageFilterClause } from "./filter-utils";
 
 const router = express.Router();
+const buildIssueRemarksLookup = async (client: any, rows: any[]) => {
+  const schemeIds = Array.from(new Set(rows.map((row: any) => String(row.scheme_id || '').trim()).filter(Boolean)));
+  const byScheme = new Map<string, any[]>();
+  const byVillage = new Map<string, any[]>();
+  const byEsr = new Map<string, any[]>();
+  const normalize = (value: any) => String(value || '').trim().toLowerCase();
+  const key = (...parts: string[]) => parts.join('\u001f');
+  const add = (map: Map<string, any[]>, mapKey: string, issue: any) => {
+    if (mapKey) map.set(mapKey, [...(map.get(mapKey) || []), issue]);
+  };
 
+  if (schemeIds.length > 0) {
+    const result = await client.query(`
+      SELECT scheme_id, village_name, esr_name, reason, agency_issue, department_issue, resolution_remark
+      FROM issue_reports
+      WHERE scheme_id = ANY($1::text[])
+      ORDER BY created_at DESC
+    `, [schemeIds]);
+    (result.rows || []).forEach((issue: any) => {
+      const schemeId = normalize(issue.scheme_id);
+      const villageName = normalize(issue.village_name);
+      const esrName = normalize(issue.esr_name);
+      add(byScheme, schemeId, issue);
+      if (villageName) add(byVillage, key(schemeId, villageName), issue);
+      if (villageName && esrName) add(byEsr, key(schemeId, villageName, esrName), issue);
+    });
+  }
+
+  return (row: any) => {
+    const schemeId = normalize(row.scheme_id);
+    const villageName = normalize(row.village_name);
+    const esrName = normalize(row.esr_name);
+    const issues = (villageName && esrName ? byEsr.get(key(schemeId, villageName, esrName)) : undefined)
+      || (villageName ? byVillage.get(key(schemeId, villageName)) : undefined)
+      || byScheme.get(schemeId)
+      || [];
+    const joinField = (field: string) => issues.map((issue: any) => String(issue[field] || '').trim()).filter(Boolean).join('\n');
+    return {
+      'Issue / Reason': joinField('reason'),
+      'Agency Issue': joinField('agency_issue'),
+      'Department Issue': joinField('department_issue'),
+      'Resolution Remark': joinField('resolution_remark'),
+    };
+  };
+};
 // Helper to get filtered scheme IDs based on filterType and agencyType
 
 // Get weekly average LPCD statistics
@@ -1832,7 +1876,34 @@ router.get("/export/:statisticType", async (req, res) => {
         cd.chlorine_date_day_6,
         cd.chlorine_value_7,
         cd.chlorine_date_day_7,
-        (SELECT dashboard_url FROM chlorine_history ch WHERE ch.scheme_name = cs.scheme_name AND ch.village_name = cs.village_name AND ch.esr_name = cs.esr_name AND ch.dashboard_url IS NOT NULL ORDER BY ch.uploaded_at DESC LIMIT 1) as dashboard_url
+        (
+          SELECT STRING_AGG(NULLIF(ir.reason, ''), CHR(10) ORDER BY ir.created_at DESC)
+          FROM issue_reports ir
+          WHERE TRIM(ir.scheme_id) = TRIM(cs.scheme_id)
+            AND LOWER(TRIM(COALESCE(ir.village_name, ''))) = LOWER(TRIM(COALESCE(cs.village_name, '')))
+            AND LOWER(TRIM(COALESCE(ir.esr_name, ''))) = LOWER(TRIM(COALESCE(cs.esr_name, '')))
+        ) as issue_reason,
+        (
+          SELECT STRING_AGG(NULLIF(ir.agency_issue, ''), CHR(10) ORDER BY ir.created_at DESC)
+          FROM issue_reports ir
+          WHERE TRIM(ir.scheme_id) = TRIM(cs.scheme_id)
+            AND LOWER(TRIM(COALESCE(ir.village_name, ''))) = LOWER(TRIM(COALESCE(cs.village_name, '')))
+            AND LOWER(TRIM(COALESCE(ir.esr_name, ''))) = LOWER(TRIM(COALESCE(cs.esr_name, '')))
+        ) as agency_issue,
+        (
+          SELECT STRING_AGG(NULLIF(ir.department_issue, ''), CHR(10) ORDER BY ir.created_at DESC)
+          FROM issue_reports ir
+          WHERE TRIM(ir.scheme_id) = TRIM(cs.scheme_id)
+            AND LOWER(TRIM(COALESCE(ir.village_name, ''))) = LOWER(TRIM(COALESCE(cs.village_name, '')))
+            AND LOWER(TRIM(COALESCE(ir.esr_name, ''))) = LOWER(TRIM(COALESCE(cs.esr_name, '')))
+        ) as department_issue,
+        (
+          SELECT STRING_AGG(NULLIF(ir.resolution_remark, ''), CHR(10) ORDER BY ir.created_at DESC)
+          FROM issue_reports ir
+          WHERE TRIM(ir.scheme_id) = TRIM(cs.scheme_id)
+            AND LOWER(TRIM(COALESCE(ir.village_name, ''))) = LOWER(TRIM(COALESCE(cs.village_name, '')))
+            AND LOWER(TRIM(COALESCE(ir.esr_name, ''))) = LOWER(TRIM(COALESCE(cs.esr_name, '')))
+        ) as resolution_remark
       FROM communication_status cs
       LEFT JOIN scheme_status ss ON (
         cs.scheme_id = ss.scheme_id AND
@@ -1898,6 +1969,10 @@ router.get("/export/:statisticType", async (req, res) => {
       { header: 'Chlorine Status', key: 'chlorine_status', width: 15 },
       { header: `Water Value (${waterDate})`, key: 'water_value_day7', width: 25 },
       { header: `Chlorine Value (${chlorineDate})`, key: 'chlorine_value_7', width: 25 },
+      { header: 'Issue / Reason', key: 'Issue / Reason', width: 45 },
+          { header: 'Agency Issue', key: 'Agency Issue', width: 35 },
+          { header: 'Department Issue', key: 'Department Issue', width: 35 },
+          { header: 'Resolution Remark', key: 'Resolution Remark', width: 35 },
     ];
 
     // Add data rows
@@ -1915,6 +1990,10 @@ router.get("/export/:statisticType", async (req, res) => {
       chlorine_status: string;
       water_value_day7: string | number | null;
       chlorine_value_7: string | number | null;
+      issue_reason: string | null;
+      agency_issue: string | null;
+      department_issue: string | null;
+      resolution_remark: string | null;
     }) => {
       worksheet.addRow({
         region: row.region,
@@ -1930,6 +2009,10 @@ router.get("/export/:statisticType", async (req, res) => {
         chlorine_status: row.chlorine_status,
         water_value_day7: row.water_value_day7,
         chlorine_value_7: row.chlorine_value_7,
+        'Issue / Reason': row.issue_reason || '',
+        'Agency Issue': row.agency_issue || '',
+        'Department Issue': row.department_issue || '',
+        'Resolution Remark': row.resolution_remark || '',
       });
     });
 
@@ -3553,6 +3636,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
       }
 
       const result = await client.query(query, params);
+      const getIssueDetails = await buildIssueRemarksLookup(client, result.rows);
 
 
       const worksheet = workbook.addWorksheet('Region Comparison Details');
@@ -3592,7 +3676,10 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
           { header: 'Population', key: 'population', width: 15 },
           { header: 'LPCD Value', key: 'lpcd_value', width: 15 },
           { header: 'LPCD Date', key: 'lpcd_date', width: 18 },
-          { header: 'Dashboard Link', key: 'dashboard_url', width: 40 },
+          { header: 'Issue / Reason', key: 'Issue / Reason', width: 45 },
+          { header: 'Agency Issue', key: 'Agency Issue', width: 35 },
+          { header: 'Department Issue', key: 'Department Issue', width: 35 },
+          { header: 'Resolution Remark', key: 'Resolution Remark', width: 35 },
         ];
       } else if (['offline', 'offline-with-no-water', 'offline-with-water', 'online_no_water'].includes(category)) {
         worksheet.columns = [
@@ -3607,6 +3694,10 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
           { header: 'Village', key: 'village_name', width: 25 },
           { header: 'ESR Name', key: 'esr_name', width: 25 },
           { header: 'Status', key: 'chlorine_status', width: 15 },
+          { header: 'Issue / Reason', key: 'Issue / Reason', width: 45 },
+          { header: 'Agency Issue', key: 'Agency Issue', width: 35 },
+          { header: 'Department Issue', key: 'Department Issue', width: 35 },
+          { header: 'Resolution Remark', key: 'Resolution Remark', width: 35 },
         ];
       } else if (category === 'all_sensors') {
         worksheet.columns = [
@@ -3623,7 +3714,10 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
           { header: 'Status', key: 'chlorine_status', width: 15 },
           { header: 'Chlorine (mg/l)', key: 'chlorine_value', width: 18 },
           { header: 'Chlorine Date', key: 'chlorine_date', width: 18 },
-          { header: 'Dashboard Link', key: 'dashboard_url', width: 40 },
+          { header: 'Issue / Reason', key: 'Issue / Reason', width: 45 },
+          { header: 'Agency Issue', key: 'Agency Issue', width: 35 },
+          { header: 'Department Issue', key: 'Department Issue', width: 35 },
+          { header: 'Resolution Remark', key: 'Resolution Remark', width: 35 },
         ];
       } else {
         worksheet.columns = [
@@ -3639,7 +3733,10 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
           { header: 'ESR Name', key: 'esr_name', width: 25 },
           { header: 'Chlorine (mg/l)', key: 'chlorine_value', width: 18 },
           { header: 'Chlorine Date', key: 'chlorine_date', width: 18 },
-          { header: 'Dashboard Link', key: 'dashboard_url', width: 40 },
+          { header: 'Issue / Reason', key: 'Issue / Reason', width: 45 },
+          { header: 'Agency Issue', key: 'Agency Issue', width: 35 },
+          { header: 'Department Issue', key: 'Department Issue', width: 35 },
+          { header: 'Resolution Remark', key: 'Resolution Remark', width: 35 },
         ];
       }
 
@@ -3668,7 +3765,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
             population: row.population,
             lpcd_value: row.lpcd_value !== null ? Number(row.lpcd_value).toFixed(2) : 'N/A',
             lpcd_date: row.lpcd_date || 'N/A',
-            dashboard_url: row.dashboard_url || 'N/A',
+            ...getIssueDetails(row),
           });
         } else if (['offline', 'offline-with-no-water', 'offline-with-water', 'online_no_water'].includes(category)) {
           worksheet.addRow({
@@ -3681,7 +3778,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
             scheme_name: row.scheme_name,
             owner: row.agency_type || 'N/A',
             last_seen: row.last_seen || 'N/A',
-            dashboard_url: row.dashboard_url || 'N/A',
+            ...getIssueDetails(row),
           });
         } else if (category === 'all_sensors') {
           worksheet.addRow({
@@ -3698,7 +3795,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
             chlorine_status: row.chlorine_status,
             chlorine_value: row.chlorine_value !== null ? Number(row.chlorine_value).toFixed(2) : 'N/A',
             chlorine_date: row.chlorine_date || 'N/A',
-            dashboard_url: row.dashboard_url || 'N/A',
+            ...getIssueDetails(row),
           });
         } else {
           worksheet.addRow({
@@ -3714,7 +3811,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
             esr_name: row.esr_name,
             chlorine_value: row.chlorine_value !== null ? Number(row.chlorine_value).toFixed(2) : 'N/A',
             chlorine_date: row.chlorine_date || 'N/A',
-            dashboard_url: row.dashboard_url || 'N/A',
+            ...getIssueDetails(row),
           });
         }
       });
@@ -5361,6 +5458,8 @@ router.get("/lpcd/export/:statisticType", async (req, res) => {
         return res.status(404).json({ error: "No data found for export" });
       }
 
+      const getIssueDetails = await buildIssueRemarksLookup(client, result.rows);
+
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet('LPCD Details');
 
@@ -5380,6 +5479,10 @@ router.get("/lpcd/export/:statisticType", async (req, res) => {
           { header: 'Population', key: 'population', width: 12 },
           { header: 'LPCD (Day 7)', key: 'lpcd_value_day7', width: 15 },
           { header: 'Water (Day 7)', key: 'water_value_day7', width: 15 },
+          { header: 'Issue / Reason', key: 'Issue / Reason', width: 45 },
+          { header: 'Agency Issue', key: 'Agency Issue', width: 35 },
+          { header: 'Department Issue', key: 'Department Issue', width: 35 },
+          { header: 'Resolution Remark', key: 'Resolution Remark', width: 35 },
         ];
       } else if (statisticType.startsWith('below-55-')) {
         worksheet.columns = [
@@ -5394,6 +5497,10 @@ router.get("/lpcd/export/:statisticType", async (req, res) => {
           { header: 'Village', key: 'village_name', width: 25 },
           { header: 'Population', key: 'population', width: 12 },
           { header: 'Days Below 55', key: 'consecutive_days', width: 15 },
+          { header: 'Issue / Reason', key: 'Issue / Reason', width: 45 },
+          { header: 'Agency Issue', key: 'Agency Issue', width: 35 },
+          { header: 'Department Issue', key: 'Department Issue', width: 35 },
+          { header: 'Resolution Remark', key: 'Resolution Remark', width: 35 },
         ];
       } else {
         worksheet.columns = [
@@ -5410,6 +5517,10 @@ router.get("/lpcd/export/:statisticType", async (req, res) => {
           { header: 'LPCD (Day 7)', key: 'lpcd_value_day7', width: 15 },
           { header: 'Water (Day 7)', key: 'water_value_day7', width: 15 },
           { header: 'Date', key: 'water_date_day7', width: 15 },
+          { header: 'Issue / Reason', key: 'Issue / Reason', width: 45 },
+          { header: 'Agency Issue', key: 'Agency Issue', width: 35 },
+          { header: 'Department Issue', key: 'Department Issue', width: 35 },
+          { header: 'Resolution Remark', key: 'Resolution Remark', width: 35 },
         ];
       }
 
@@ -5439,6 +5550,7 @@ router.get("/lpcd/export/:statisticType", async (req, res) => {
           water_value_day7: row.water_value_day7 !== null ? Number(row.water_value_day7).toFixed(2) : 'N/A',
           water_date_day7: row.water_date_day7 || 'N/A',
           consecutive_days: row.consecutive_days || 'N/A',
+          ...getIssueDetails(row),
         });
       });
 
@@ -6143,6 +6255,7 @@ router.get("/scheme-lpcd/details-export/:statisticType", async (req, res) => {
       }
 
       const result = await client.query(query, params);
+      const getIssueDetails = await buildIssueRemarksLookup(client, result.rows);
 
 
       const workbook = new ExcelJS.Workbook();
@@ -6165,6 +6278,10 @@ router.get("/scheme-lpcd/details-export/:statisticType", async (req, res) => {
         { header: 'Water Value', key: 'water_value', width: 12 },
         { header: 'LPCD Value', key: 'lpcd_value', width: 12 },
         { header: 'Date', key: 'data_date', width: 12 },
+        { header: 'Issue / Reason', key: 'Issue / Reason', width: 45 },
+          { header: 'Agency Issue', key: 'Agency Issue', width: 35 },
+          { header: 'Department Issue', key: 'Department Issue', width: 35 },
+          { header: 'Resolution Remark', key: 'Resolution Remark', width: 35 },
       ];
 
       worksheet.getRow(1).font = { bold: true };
@@ -6193,6 +6310,7 @@ router.get("/scheme-lpcd/details-export/:statisticType", async (req, res) => {
           water_value: row.water_value !== null ? Number(row.water_value).toFixed(2) : 'N/A',
           lpcd_value: row.lpcd_value !== null ? Number(row.lpcd_value).toFixed(1) : 'N/A',
           data_date: row.data_date || 'N/A',
+          ...getIssueDetails(row),
         });
       });
 
@@ -6501,6 +6619,7 @@ router.get("/scheme-lpcd/division-details-export/:division/:metric", async (req,
       `;
 
       const result = await client.query(query, params);
+      const getIssueDetails = await buildIssueRemarksLookup(client, result.rows);
 
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet('Scheme LPCD Data');
@@ -6521,6 +6640,10 @@ router.get("/scheme-lpcd/division-details-export/:division/:metric", async (req,
         { header: 'Water Value', key: 'water_value', width: 12 },
         { header: 'LPCD Value', key: 'lpcd_value', width: 12 },
         { header: 'Date', key: 'data_date', width: 12 },
+        { header: 'Issue / Reason', key: 'Issue / Reason', width: 45 },
+          { header: 'Agency Issue', key: 'Agency Issue', width: 35 },
+          { header: 'Department Issue', key: 'Department Issue', width: 35 },
+          { header: 'Resolution Remark', key: 'Resolution Remark', width: 35 },
       ];
 
       worksheet.getRow(1).font = { bold: true };
@@ -6548,6 +6671,7 @@ router.get("/scheme-lpcd/division-details-export/:division/:metric", async (req,
           water_value: row.water_value !== null ? Number(row.water_value).toFixed(2) : 'N/A',
           lpcd_value: row.lpcd_value !== null ? Number(row.lpcd_value).toFixed(1) : 'N/A',
           data_date: row.data_date || 'N/A',
+          ...getIssueDetails(row),
         });
       });
 

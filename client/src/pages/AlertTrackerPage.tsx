@@ -140,6 +140,23 @@ export default function AlertTrackerPage() {
         schemeId?: string | number;
     } | null>(null);
     const [remarksModalStatus, setRemarksModalStatus] = useState<"all" | "active" | "resolved">("all");
+    const [filterLast15DaysRemarks, setFilterLast15DaysRemarks] = useState(false);
+    const filterRemarkIssuesByDate = (issues: any[] = []) => {
+        if (!filterLast15DaysRemarks) return issues;
+
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const firstIncludedDate = new Date(today);
+        firstIncludedDate.setDate(today.getDate() - 14);
+
+        return issues.filter((issue: any) => {
+            if (!issue?.created_at) return false;
+            const createdAt = new Date(issue.created_at);
+            if (Number.isNaN(createdAt.getTime())) return false;
+            createdAt.setHours(0, 0, 0, 0);
+            return createdAt >= firstIncludedDate && createdAt <= today;
+        });
+    };
 
     // Modal state for SMS Dispatch Logs (matching Escalation Portal)
     const [selectedSmsItem, setSelectedSmsItem] = useState<{
@@ -1727,6 +1744,15 @@ export default function AlertTrackerPage() {
                             </div>
 
                             <div className="flex items-center gap-2 flex-wrap">
+                                <label className="flex items-center gap-2 border border-[#4A6484] rounded-md px-2.5 py-1.5 bg-white text-xs font-semibold text-[#0A2540] shadow-2xs cursor-pointer whitespace-nowrap">
+                                    <input
+                                        type="checkbox"
+                                        checked={filterLast15DaysRemarks}
+                                        onChange={(e) => setFilterLast15DaysRemarks(e.target.checked)}
+                                        className="accent-[#0B3558]"
+                                    />
+                                    Last 15 days remarks
+                                </label>
                                 {/* Status Filter (All / Connected / Not Connected) */}
                                 <div className="flex items-center gap-1.5 border border-[#4A6484] rounded-md px-2.5 py-1 bg-white text-xs font-semibold shadow-2xs">
                                     <CheckCircle2 className="h-3.5 w-3.5 text-[#0B3558]" />
@@ -2818,7 +2844,7 @@ export default function AlertTrackerPage() {
                                                                     type="button"
                                                                     onClick={() => {
                                                                         setSelectedRemarkDetails({
-                                                                            issues: item.remarks_list,
+                                                                            issues: filterRemarkIssuesByDate(item.remarks_list),
                                                                             title: `Field Incident Remarks for ${item.scheme_name || item.scheme_id}`,
                                                                             schemeId: item.scheme_id,
                                                                         });
@@ -2828,7 +2854,7 @@ export default function AlertTrackerPage() {
                                                                     title="Click to view field incident reports and engineer feedback"
                                                                 >
                                                                     <FileText className="w-3.5 h-3.5 text-[#0B3558]" />
-                                                                    <span>View ({item.remarks_list.length}) &rarr;</span>
+                                                                    <span>View ({filterRemarkIssuesByDate(item.remarks_list).length}) &rarr;</span>
                                                                 </button>
                                                             ) : false ? (
                                                                 <div className="text-[11px] text-amber-900 bg-amber-50/80 px-2 py-1 rounded border border-amber-200 leading-tight max-w-[150px] truncate mx-auto" title={item.unresolved_since}>
@@ -3013,6 +3039,9 @@ export default function AlertTrackerPage() {
                                         <div className="bg-slate-50 p-3 rounded-lg border border-slate-100 text-xs">
                                             <p className="text-slate-800 font-medium leading-relaxed">
                                                 {issue.reason || issue.issue_description || "Issue noted during field inspection."}
+                                            </p>
+                                            <p className="text-[10px] text-slate-600 mt-2">
+                                                <span className="font-bold text-slate-800">Expected resolution date:</span> {issue.expected_resolution_date || "None"}
                                             </p>
                                             {issue.remarks && (
                                                 <p className="text-slate-600 mt-2 pt-2 border-t border-slate-200">

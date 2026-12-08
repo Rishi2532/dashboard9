@@ -561,6 +561,7 @@ export async function getAlertTrackerMetrics(params: {
                  'status', status,
                  'status_value', status_value,
                  'resolution_remark', resolution_remark,
+                 'expected_resolution_date', expected_resolution_date,
                  'created_at', created_at,
                  'resolved_at', resolved_at,
                  'creator_name', creator_name

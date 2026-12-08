@@ -10,7 +10,34 @@ import ExcelJS from 'exceljs';
 import { getFilteredSchemeIds, getEngineerSchemeScope, getVillageFilterClause } from "./filter-utils";
 
 const router = express.Router();
-
+const buildPressureIssueRemarksLookup = async (db: any, rows: any[]) => {
+  const schemeIds = Array.from(new Set(rows.map((row: any) => String(row.scheme_id || '').trim()).filter(Boolean)));
+  const bySensor = new Map<string, any[]>();
+  const normalize = (value: any) => String(value || '').trim().toLowerCase();
+  const key = (row: any) => [row.scheme_id, row.village_name, row.esr_name].map(normalize).join('\u001f');
+  if (schemeIds.length > 0) {
+    const idParams = sql.join(schemeIds.map((id: string) => sql`${id}`), sql`, `);
+    const result: any = await db.execute(sql`
+      SELECT scheme_id, village_name, esr_name, reason, agency_issue, department_issue, resolution_remark
+      FROM issue_reports
+      WHERE scheme_id IN (${idParams})
+      ORDER BY created_at DESC
+    `);
+    (result.rows || []).forEach((issue: any) => {
+      bySensor.set(key(issue), [...(bySensor.get(key(issue)) || []), issue]);
+    });
+  }
+  return (row: any) => {
+    const issues = bySensor.get(key(row)) || [];
+    const joinField = (field: string) => issues.map((issue: any) => String(issue[field] || '').trim()).filter(Boolean).join('\n');
+    return {
+      'Issue / Reason': joinField('reason'),
+      'Agency Issue': joinField('agency_issue'),
+      'Department Issue': joinField('department_issue'),
+      'Resolution Remark': joinField('resolution_remark'),
+    };
+  };
+};
 // Configure multer for file uploads
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -630,6 +657,7 @@ router.get("/division-sensors-export", async (req, res) => {
       ORDER BY pd.region, pd.division, pd.village_name
     `);
 
+    const getIssueDetails = await buildPressureIssueRemarksLookup(db, result.rows || []);
     const data = (result.rows || []).map((row: any) => ({
       Region: row.region,
       Circle: row.circle,
@@ -642,7 +670,7 @@ router.get("/division-sensors-export", async (req, res) => {
       'ESR Name': row.esr_name,
       'Pressure Value (bar)': row.pressure_value_7 !== null ? Number(row.pressure_value_7).toFixed(2) : 'N/A',
       'Pressure Date': row.pressure_date_day_7,
-      'Dashboard URL': row.dashboard_url || 'N/A'
+      ...getIssueDetails(row)
     }));
 
     // ExcelJS is already imported at top of file
@@ -864,6 +892,8 @@ router.get(["/day-wise-sensors-export/:metric/:days", "/day-wise-sensors-export"
       fullyCompletedSchemeIds
     );
 
+    const getIssueDetails = await buildPressureIssueRemarksLookup(db, sensors);
+
     data = sensors.map((row: any) => ({
       Region: row.region,
       Circle: row.circle,
@@ -880,7 +910,7 @@ router.get(["/day-wise-sensors-export/:metric/:days", "/day-wise-sensors-export"
       'Consecutive Days': Number(row.consecutive_days) || 0,
       'Pressure Value (bar)': row.latest_pressure_value !== null ? Number(row.latest_pressure_value).toFixed(2) : 'N/A',
       'Pressure Date': row.latest_pressure_date,
-      'Dashboard Link': row.dashboard_url || 'N/A',
+      ...getIssueDetails(row),
     }));
 
     // ExcelJS is already imported at top of file
@@ -1255,7 +1285,34 @@ router.get(["/details/export/:statisticType", "/details-export/:statisticType"],
          AND ht.level = 'ESR' 
          AND ht.status IN ('Open', 'In-Progress') 
          ORDER BY ht.created_at DESC LIMIT 1) as remark,
-        pd.dashboard_url
+        (
+          SELECT STRING_AGG(NULLIF(ir.reason, ''), CHR(10) ORDER BY ir.created_at DESC)
+          FROM issue_reports ir
+          WHERE TRIM(UPPER(COALESCE(ir.scheme_id, ''))) = TRIM(UPPER(COALESCE(cs.scheme_id, '')))
+            AND TRIM(UPPER(COALESCE(ir.village_name, ''))) = TRIM(UPPER(COALESCE(cs.village_name, '')))
+            AND TRIM(UPPER(COALESCE(ir.esr_name, ''))) = TRIM(UPPER(COALESCE(cs.esr_name, '')))
+        ) as issue_reason,
+        (
+          SELECT STRING_AGG(NULLIF(ir.agency_issue, ''), CHR(10) ORDER BY ir.created_at DESC)
+          FROM issue_reports ir
+          WHERE TRIM(UPPER(COALESCE(ir.scheme_id, ''))) = TRIM(UPPER(COALESCE(cs.scheme_id, '')))
+            AND TRIM(UPPER(COALESCE(ir.village_name, ''))) = TRIM(UPPER(COALESCE(cs.village_name, '')))
+            AND TRIM(UPPER(COALESCE(ir.esr_name, ''))) = TRIM(UPPER(COALESCE(cs.esr_name, '')))
+        ) as agency_issue,
+        (
+          SELECT STRING_AGG(NULLIF(ir.department_issue, ''), CHR(10) ORDER BY ir.created_at DESC)
+          FROM issue_reports ir
+          WHERE TRIM(UPPER(COALESCE(ir.scheme_id, ''))) = TRIM(UPPER(COALESCE(cs.scheme_id, '')))
+            AND TRIM(UPPER(COALESCE(ir.village_name, ''))) = TRIM(UPPER(COALESCE(cs.village_name, '')))
+            AND TRIM(UPPER(COALESCE(ir.esr_name, ''))) = TRIM(UPPER(COALESCE(cs.esr_name, '')))
+        ) as department_issue,
+        (
+          SELECT STRING_AGG(NULLIF(ir.resolution_remark, ''), CHR(10) ORDER BY ir.created_at DESC)
+          FROM issue_reports ir
+          WHERE TRIM(UPPER(COALESCE(ir.scheme_id, ''))) = TRIM(UPPER(COALESCE(cs.scheme_id, '')))
+            AND TRIM(UPPER(COALESCE(ir.village_name, ''))) = TRIM(UPPER(COALESCE(cs.village_name, '')))
+            AND TRIM(UPPER(COALESCE(ir.esr_name, ''))) = TRIM(UPPER(COALESCE(cs.esr_name, '')))
+        ) as resolution_remark
       FROM communication_status cs
       LEFT JOIN water_consumption wc ON (
         cs.scheme_id = wc.scheme_id AND
@@ -1289,7 +1346,10 @@ router.get(["/details/export/:statisticType", "/details-export/:statisticType"],
       'Pressure Value (bar)': row.pressure_value_7 !== null ? Number(row.pressure_value_7).toFixed(2) : 'N/A',
       'Pressure Date': row.pressure_date_day_7,
       'Remark': row.remark,
-      'Dashboard URL': row.dashboard_url || 'N/A',
+      'Issue / Reason': row.issue_reason || '',
+      'Agency Issue': row.agency_issue || '',
+      'Department Issue': row.department_issue || '',
+      'Resolution Remark': row.resolution_remark || '',
     }));
 
     // ExcelJS is already imported at top of file
@@ -1721,6 +1781,7 @@ router.get("/overall-region-comparison/details-export/:category", async (req, re
       ORDER BY region, village_name
     `;
     const result = await db.execute(query);
+    const getIssueDetails = await buildPressureIssueRemarksLookup(db, result.rows || []);
     queryData = result.rows;
 
     const data = queryData.map((row: any) => ({
@@ -1738,7 +1799,7 @@ router.get("/overall-region-comparison/details-export/:category", async (req, re
         ? { 'Status': row.pressure_status, 'Last Seen': row.last_seen }
         : { 'Pressure Value (bar)': row.pressure_value_7 !== null ? Number(row.pressure_value_7).toFixed(2) : 'N/A', 'Pressure Date': row.pressure_date_day_7 }
       ),
-      'Dashboard Link': row.dashboard_url || 'N/A',
+      ...getIssueDetails(row),
     }));
 
     // ExcelJS is already imported at top of file
