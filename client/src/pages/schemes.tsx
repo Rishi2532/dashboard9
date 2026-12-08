@@ -204,6 +204,14 @@ export default function Schemes() {
     let filtered = [...schemes];
 
     // 1. Apply Scheme Category Filter
+    if (uiSchemeFilter === "all") {
+      filtered = filtered.filter((status) => {
+        if (!status) return false;
+        const fcs = String(status.fully_completion_scheme_status || "").trim().toLowerCase();
+        return fcs === "fully completed" || fcs === "completed" || fcs === "in progress";
+      });
+    }
+
     if (uiSchemeFilter !== "all") {
       filtered = filtered.filter((status) => {
         if (!status) return false;
@@ -230,8 +238,8 @@ export default function Schemes() {
         }
 
         if (uiSchemeFilter === "in_progress") {
-          // Partially instrumented
-          return fcs === "in progress" || fcs === "in-progress" || mjpFc === "in progress";
+          // Partial IoT work includes only schemes marked In Progress or Partial.
+          return fcs === "in progress" || fcs === "partial";
         }
 
         if (uiSchemeFilter === "common_filter") {
