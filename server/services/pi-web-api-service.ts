@@ -102,16 +102,21 @@ export async function getAllESRs(rootPath: string = '\\\\DemoAF\\JJM\\JJM\\Mahar
     return cachedESRs;
   }
 
-  // Check disk cache first to avoid slow 15-minute recursive network crawl
+  // Check disk cache first (only if within TTL) to avoid unnecessary network calls
   if (fs.existsSync(ESR_CACHE_FILE)) {
     try {
-      const raw = fs.readFileSync(ESR_CACHE_FILE, 'utf-8');
-      const data = JSON.parse(raw);
-      if (Array.isArray(data) && data.length > 0) {
-        cachedESRs = data;
-        lastESRCacheTime = now;
-        console.log(`✅ Loaded ${cachedESRs.length} ESRs instantly from disk cache (${ESR_CACHE_FILE})`);
-        return cachedESRs;
+      const stats = fs.statSync(ESR_CACHE_FILE);
+      if (now - stats.mtimeMs < ESR_CACHE_TTL) {
+        const raw = fs.readFileSync(ESR_CACHE_FILE, 'utf-8');
+        const data = JSON.parse(raw);
+        if (Array.isArray(data) && data.length > 0) {
+          cachedESRs = data;
+          lastESRCacheTime = stats.mtimeMs;
+          console.log(`✅ Loaded ${cachedESRs.length} ESRs from fresh disk cache (${ESR_CACHE_FILE})`);
+          return cachedESRs;
+        }
+      } else {
+        console.log(`Disk cache (${ESR_CACHE_FILE}) expired; refreshing ESR list from PI AF...`);
       }
     } catch (e: any) {
       console.warn("Could not read disk cache for ESRs:", e.message);
@@ -142,14 +147,37 @@ export async function getAllESRs(rootPath: string = '\\\\DemoAF\\JJM\\JJM\\Mahar
   }
 }
 
-export async function findElementsByTemplate(startPath: string, targetTemplates: string[]): Promise<PIElement[]> {
+export async function findElementsByTemplate(startPath: string, targetTemplates: string | string[]): Promise<PIElement[]> {
+  const templates = Array.isArray(targetTemplates) ? targetTemplates : [targetTemplates];
   const results: PIElement[] = [];
-  
+
   // Get initial element
   try {
     const rootRes = await fetchWithRetry(`/elements?path=${encodeURIComponent(startPath)}`);
-    await traverseElement(rootRes.data, targetTemplates, results);
-    return results;
+    const rootWebId = rootRes.data.WebId;
+
+    // Use PI Web API searchFullHierarchy for fast server-side template lookup
+    try {
+      const PAGE_SIZE = 10000;
+      for (const template of templates) {
+        let startIndex = 0;
+        while (true) {
+          const res = await fetchWithRetry(
+            `/elements/${rootWebId}/elements?searchFullHierarchy=true&templateName=${encodeURIComponent(template)}&startIndex=${startIndex}&maxCount=${PAGE_SIZE}&selectedFields=Items.WebId;Items.Name;Items.Path;Items.TemplateName;Items.HasChildren`
+          );
+          const items: PIElement[] = res.data.Items || [];
+          results.push(...items);
+          if (items.length < PAGE_SIZE) break;
+          startIndex += PAGE_SIZE;
+        }
+      }
+      return results;
+    } catch (searchErr: any) {
+      console.warn(`searchFullHierarchy failed (${searchErr.message}), falling back to recursive crawl...`);
+      results.length = 0;
+      await traverseElement(rootRes.data, templates, results);
+      return results;
+    }
   } catch (error) {
     console.error('Error starting PI hierarchy crawl:', error);
     throw error;

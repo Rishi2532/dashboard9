@@ -53,30 +53,32 @@ export async function runPiChlorineIngestion(rootPath?: string) {
                     const dateMap = new Map<string, number>();
                     if (chlorineDataPoints && chlorineDataPoints.length > 0) {
                         let totalBuckets = 0;
-                        let ptCreatedCount = 0;
+                        let noDataCount = 0;
 
                         for (const summaryItem of chlorineDataPoints) {
                             const pt = summaryItem.Value;
                             if (pt) {
                                 totalBuckets++;
 
-                                // Check if this bucket is "Pt Created"
+                                // Check if this bucket is "Pt Created" or has no good data (e.g. Value: null, Good: false)
                                 const isPtCreated = pt.IsSystem || pt.Name === 'Pt Created' || pt.Value === 253 || pt.Value === 255 ||
-                                    (typeof pt.Value === 'object' && (pt.Value.IsSystem || pt.Value.Name === 'Pt Created'));
+                                    (pt.Value !== null && typeof pt.Value === 'object' && (pt.Value.IsSystem || pt.Value.Name === 'Pt Created'));
 
                                 if (isPtCreated) {
-                                    ptCreatedCount++;
+                                    noDataCount++;
                                 } else if (typeof pt.Value === 'number' && pt.Good !== false) {
                                     // Only valid numbers make it to the dateMap
                                     const bucketTimestamp = pt.Timestamp;
                                     const dateObj = new Date(bucketTimestamp);
                                     const dateStr = format(dateObj, "dd-MMM");
                                     dateMap.set(dateStr, pt.Value);
+                                } else {
+                                    noDataCount++;
                                 }
                             }
                         }
 
-                        if (totalBuckets > 0 && ptCreatedCount === totalBuckets) {
+                        if (totalBuckets > 0 && noDataCount === totalBuckets) {
                             hasOnlyPtCreated = true;
                         }
                     }
@@ -207,7 +209,7 @@ export async function runPiChlorineIngestion(rootPath?: string) {
 import cron from "node-cron";
 
 export function initPiChlorineIngestionCron() {
-    cron.schedule("54 09 * * *", async () => {
+    cron.schedule("25 11 * * *", async () => {
         console.log("Running scheduled PI Web API Chlorine Data Ingestion...");
         await runPiChlorineIngestion();
     });

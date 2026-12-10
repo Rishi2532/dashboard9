@@ -60,13 +60,13 @@ import { initializeDataCleanup } from "./data-cleanup.js"; // Run data cleanup o
 import { mqttService } from "./mqtt-service"; // Initialize MQTT service
 import { startDailyAlertsCron } from "./cron/daily-alerts.js"; // Start daily alerts cron
 import { startAlertTrackerEscalationCron } from "./services/alert-tracker-service.js"; // Automatic Date-Wise Alert Tracker & EE Escalation Cron
-// import { initPiChlorineIngestionCron } from "./cron/pi-chlorine-ingestion.js"; // Start PI Ingestion cron
+import { initPiChlorineIngestionCron } from "./cron/pi-chlorine-ingestion.js"; // Start PI Ingestion cron
 import { startPiRealtimeAlertsCron } from "./cron/pi-realtime-alerts.js"; // Start PI Real-Time 5-minute alerts engine
-// import { initPiPressureIngestionCron } from "./cron/pi-pressure-ingestion.js"; // Start PI Pressure Ingestion cron
+import { initPiPressureIngestionCron } from "./cron/pi-pressure-ingestion.js"; // Start PI Pressure Ingestion cron
 import { initPiWaterSchemeIngestionCron } from "./cron/pi-water-scheme-ingestion.js";
-// import { initPiSchemeLpcdIngestionCron } from "./cron/pi-scheme-lpcd-ingestion.js";
-// import { initPiWaterConsumptionIngestionCron } from "./cron/pi-water-consumption-ingestion.js";
-// import { initPiCommunicationStatusIngestionCron } from "./cron/pi-communication-status-ingestion.js";
+import { initPiSchemeLpcdIngestionCron } from "./cron/pi-scheme-lpcd-ingestion.js";
+import { initPiWaterConsumptionIngestionCron } from "./cron/pi-water-consumption-ingestion.js";
+import { initPiCommunicationStatusIngestionCron } from "./cron/pi-communication-status-ingestion.js";
 // import { initPiRealtimeValuesCron } from "./cron/pi-realtime-values.js";
 // import { initPiRealtimeCommCron } from "./cron/pi-realtime-comm.js";
 
@@ -228,13 +228,13 @@ app.use((req, res, next) => {
         initializeDataCleanup().catch(console.error);
         startDailyAlertsCron(); // Start the daily alerts cron job
         startAlertTrackerEscalationCron(); // Start Date-Wise Alert Tracker & EE Escalation Cron
-        // initPiChlorineIngestionCron(); // Start PI Web API Sync
+        initPiChlorineIngestionCron(); // Start PI Web API Sync
         // startPiRealtimeAlertsCron(); // PAUSED: Real-time alerts stopped to prevent excess SMS/Email costs. Start when requested.
-        // initPiPressureIngestionCron(); // Start PI Web API Pressure Sync
+        initPiPressureIngestionCron(); // Start PI Web API Pressure Sync
         initPiWaterSchemeIngestionCron();
-        // initPiSchemeLpcdIngestionCron();
-        // initPiWaterConsumptionIngestionCron();
-        // initPiCommunicationStatusIngestionCron();
+        initPiSchemeLpcdIngestionCron();
+        initPiWaterConsumptionIngestionCron();
+        initPiCommunicationStatusIngestionCron();
         // initPiRealtimeValuesCron();
         // initPiRealtimeCommCron();
       }, 5000); // Wait 5 seconds after server start

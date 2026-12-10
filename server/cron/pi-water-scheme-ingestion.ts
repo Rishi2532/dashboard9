@@ -178,7 +178,7 @@ export async function runPiWaterSchemeIngestion(rootPath?: string) {
 
 export function initPiWaterSchemeIngestionCron() {
     // Run daily at 15:27 AM
-    cron.schedule("00 08 * * *", async () => {
+    cron.schedule("35 11 * * *", async () => {
         console.log("Running scheduled PI Web API Water Scheme Data Ingestion...");
         await runPiWaterSchemeIngestion();
     });
