@@ -182,7 +182,7 @@ export async function runPiCommunicationStatusIngestion(rootPath?: string) {
 import cron from "node-cron";
 
 export function initPiCommunicationStatusIngestionCron() {
-    cron.schedule("45 11 * * *", async () => {
+    cron.schedule("18 13 * * *", async () => {
         console.log("Running scheduled PI Web API Communication Status Ingestion...");
         await runPiCommunicationStatusIngestion();
     });

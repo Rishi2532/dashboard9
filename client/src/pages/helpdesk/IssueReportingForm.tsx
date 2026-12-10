@@ -97,6 +97,7 @@ const DEPARTMENT_ISSUE_OPTIONS = [
     "Scheme survey, ESR/GSR, or population records require correction.",
     "Departmental intervention is required to restore scheme operation.",
     "The site run and trial process is pending.",
+    "Some or All Villages are using other source of water.",
     "Other",
 ] as const;
 

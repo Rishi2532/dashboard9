@@ -209,7 +209,7 @@ export async function runPiChlorineIngestion(rootPath?: string) {
 import cron from "node-cron";
 
 export function initPiChlorineIngestionCron() {
-    cron.schedule("25 11 * * *", async () => {
+    cron.schedule("58 12 * * *", async () => {
         console.log("Running scheduled PI Web API Chlorine Data Ingestion...");
         await runPiChlorineIngestion();
     });

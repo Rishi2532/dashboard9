@@ -170,7 +170,7 @@ export async function runPiSchemeLpcdIngestion(rootPath?: string) {
 }
 
 export function initPiSchemeLpcdIngestionCron() {
-    cron.schedule("40 11 * * *", async () => {
+    cron.schedule("13 13 * * *", async () => {
         console.log("Running scheduled PI Web API Scheme LPCD Data Ingestion...");
         await runPiSchemeLpcdIngestion();
     });

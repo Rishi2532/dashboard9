@@ -209,7 +209,7 @@ export async function runPiPressureIngestion(rootPath?: string) {
 import cron from "node-cron";
 
 export function initPiPressureIngestionCron() {
-    cron.schedule("30 11 * * *", async () => {
+    cron.schedule("03 13 * * *", async () => {
         console.log("Running scheduled PI Web API Pressure Data Ingestion...");
         await runPiPressureIngestion();
     });
