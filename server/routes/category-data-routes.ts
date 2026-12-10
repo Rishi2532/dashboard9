@@ -2540,6 +2540,7 @@ router.get("/division-villages", async (req, res) => {
         block: waterSchemeData.block,
         scheme_id: waterSchemeData.scheme_id,
         scheme_name: waterSchemeData.scheme_name,
+        agency_type: sql<string | null>`(SELECT MAX(ss.agency_type) FROM scheme_status ss WHERE ss.scheme_id = ${waterSchemeData.scheme_id} AND COALESCE(ss.block, '') = COALESCE(${waterSchemeData.block}, ''))`,
         village_name: waterSchemeData.village_name,
         population: waterSchemeData.population,
         lpcd_value_day7: waterSchemeData.lpcd_value_day7,
@@ -2648,6 +2649,7 @@ router.get("/division-villages/export", async (req, res) => {
         block: waterSchemeData.block,
         scheme_id: waterSchemeData.scheme_id,
         scheme_name: waterSchemeData.scheme_name,
+        agency_type: sql<string | null>`(SELECT MAX(ss.agency_type) FROM scheme_status ss WHERE ss.scheme_id = ${waterSchemeData.scheme_id} AND COALESCE(ss.block, '') = COALESCE(${waterSchemeData.block}, ''))`,
         village_name: waterSchemeData.village_name,
         population: waterSchemeData.population,
         lpcd_value_day7: waterSchemeData.lpcd_value_day7,
@@ -2697,6 +2699,7 @@ router.get("/division-villages/export", async (req, res) => {
     worksheet.addRow([
       "Village Name",
       "Scheme Name",
+      "Owner",
       "Block",
       "Region",
       "Population",
@@ -2724,6 +2727,7 @@ router.get("/division-villages/export", async (req, res) => {
       worksheet.addRow([
         village.village_name,
         village.scheme_name,
+        village.agency_type || "N/A",
         village.block,
         village.region,
         village.population || "N/A",

@@ -207,7 +207,7 @@ router.get("/overall-region-comparison/export/:category", async (req, res) => {
     worksheet.columns = [
       { header: 'Region', key: 'region', width: 18 },
       { header: 'Division', key: 'division', width: 18 },
-      { header: 'Agency', key: 'agency_type', width: 12 },
+      { header: 'Owner', key: 'agency_type', width: 12 },
       { header: 'Block', key: 'block', width: 18 },
       { header: 'Village', key: 'village_name', width: 22 },
       { header: 'ESR Name', key: 'esr_name', width: 22 },

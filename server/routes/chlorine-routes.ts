@@ -12,8 +12,31 @@ import { sql, and, eq } from "drizzle-orm";
 import { getFilteredSchemeIds, getRollingWindowInfo, getEngineerSchemeScope, getVillageFilterClause, getSchemeVillageFilterClause } from "./filter-utils";
 
 const router = express.Router();
+const hydrateSchemeAgencyTypes = async (executor: any, rows: any[]) => {
+  const schemeIds = Array.from(new Set(rows.map((row: any) => String(row.scheme_id || '').trim()).filter(Boolean)));
+  if (!schemeIds.length) return;
+  const result = typeof executor.query === 'function'
+    ? await executor.query(`SELECT scheme_id, block, MAX(agency_type) AS agency_type FROM scheme_status WHERE scheme_id = ANY($1::text[]) GROUP BY scheme_id, block`, [schemeIds])
+    : await executor.execute(sql`SELECT scheme_id, block, MAX(agency_type) AS agency_type FROM scheme_status WHERE scheme_id IN (${sql.join(schemeIds.map((id: string) => sql`${id}`), sql`, `)}) GROUP BY scheme_id, block`);
+  const exactOwners = new Map<string, string>();
+  const schemeOwners = new Map<string, string>();
+  for (const owner of result.rows || []) {
+    const schemeId = String(owner.scheme_id || '').trim().toLowerCase();
+    const block = String(owner.block || '').trim().toLowerCase();
+    if (!owner.agency_type) continue;
+    exactOwners.set(`${schemeId}\u001f${block}`, owner.agency_type);
+    if (!schemeOwners.has(schemeId)) schemeOwners.set(schemeId, owner.agency_type);
+  }
+  for (const row of rows) {
+    if (row.agency_type && String(row.agency_type).trim() !== '' && String(row.agency_type).trim().toLowerCase() !== 'n/a') continue;
+    const schemeId = String(row.scheme_id || '').trim().toLowerCase();
+    const block = String(row.block || '').trim().toLowerCase();
+    row.agency_type = exactOwners.get(`${schemeId}\u001f${block}`) || schemeOwners.get(schemeId) || null;
+  }
+};
 const buildIssueRemarksLookup = async (client: any, rows: any[]) => {
   const schemeIds = Array.from(new Set(rows.map((row: any) => String(row.scheme_id || '').trim()).filter(Boolean)));
+  await hydrateSchemeAgencyTypes(client, rows);
   const byScheme = new Map<string, any[]>();
   const byVillage = new Map<string, any[]>();
   const byEsr = new Map<string, any[]>();
@@ -816,6 +839,7 @@ router.get("/division-sensors-export", async (req, res) => {
         scheme_name,
         village_name,
         esr_name,
+        (SELECT MAX(ss_owner.agency_type) FROM scheme_status ss_owner WHERE ss_owner.scheme_id = chlorine_data.scheme_id AND ss_owner.block = chlorine_data.block) as agency_type,
         chlorine_value_7,
         chlorine_value_7,
         chlorine_date_day_7,
@@ -827,6 +851,7 @@ router.get("/division-sensors-export", async (req, res) => {
       ${sql.raw(schemeIdFilter)}
       ORDER BY region, division, village_name
     `);
+    await hydrateSchemeAgencyTypes(db, result.rows);
 
     // Create Excel workbook
     const workbook = new ExcelJS.Workbook();
@@ -867,6 +892,7 @@ router.get("/division-sensors-export", async (req, res) => {
       block: string;
       scheme_id: string;
       scheme_name: string;
+      agency_type: string | null;
       village_name: string;
       esr_name: string;
       chlorine_value_7: string | number | null;
@@ -1031,6 +1057,7 @@ router.get(["/day-wise-sensors-export/:metric/:days", "/day-wise-sensors-export"
       region as string | undefined,
       filteredSchemeIds
     );
+    await hydrateSchemeAgencyTypes(db, sensors);
 
 
 
@@ -1090,7 +1117,7 @@ router.get(["/day-wise-sensors-export/:metric/:days", "/day-wise-sensors-export"
         block: sensor.block,
         scheme_id: sensor.scheme_id,
         scheme_name: sensor.scheme_name,
-        owner: sensor.owner || 'N/A',
+        owner: sensor.owner || sensor.agency_type || 'N/A',
         village_name: sensor.village_name,
         esr_name: sensor.esr_name,
         chlorine_status: sensor.chlorine_status,
@@ -1844,6 +1871,7 @@ router.get("/export/:statisticType", async (req, res) => {
         cs.scheme_name,
         cs.village_name,
         cs.esr_name,
+        ss.agency_type,
         cs.chlorine_connected,
         cs.chlorine_status,
         cs.chlorine_0h_72h,
@@ -1936,7 +1964,7 @@ router.get("/export/:statisticType", async (req, res) => {
     `;
 
     const result = await db.execute(query);
-
+    await hydrateSchemeAgencyTypes(db, result.rows);
     if (result.rows.length === 0) {
       return res.status(404).json({ error: "No data found for export" });
     }
@@ -1985,6 +2013,7 @@ router.get("/export/:statisticType", async (req, res) => {
       block: string;
       scheme_id: string;
       scheme_name: string;
+      agency_type: string | null;
       village_name: string;
       esr_name: string;
       chlorine_status: string;
@@ -4512,7 +4541,7 @@ router.get("/lpcd/day-wise-villages-export/:metric/:days", async (req, res) => {
       `;
 
       const result = await client.query(query, params);
-
+      await hydrateSchemeAgencyTypes(client, result.rows);
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet('LPCD Day-Wise Villages');
 
@@ -4711,7 +4740,7 @@ router.get("/lpcd/region-comparison-total-export", async (req, res) => {
         `;
 
         const result = await client.query(query, params);
-
+        await hydrateSchemeAgencyTypes(client, result.rows);
         // Add worksheet
         const worksheet = workbook.addWorksheet(sheetName);
         worksheet.columns = [
@@ -7335,7 +7364,7 @@ router.get("/scheme-lpcd/day-wise-schemes-export/:metric/:days", async (req, res
       `;
 
       const result = await client.query(query, params);
-
+      await hydrateSchemeAgencyTypes(client, result.rows);
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet('Scheme LPCD Day-Wise');
 

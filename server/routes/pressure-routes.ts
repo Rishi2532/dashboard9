@@ -10,7 +10,34 @@ import ExcelJS from 'exceljs';
 import { getFilteredSchemeIds, getEngineerSchemeScope, getVillageFilterClause } from "./filter-utils";
 
 const router = express.Router();
+const hydratePressureSchemeAgencyTypes = async (db: any, rows: any[]) => {
+  const schemeIds = Array.from(new Set(rows.map((row: any) => String(row.scheme_id || '').trim()).filter(Boolean)));
+  if (!schemeIds.length) return;
+  const idParams = sql.join(schemeIds.map((id: string) => sql`${id}`), sql`, `);
+  const result: any = await db.execute(sql`
+    SELECT scheme_id, block, MAX(agency_type) AS agency_type
+    FROM scheme_status
+    WHERE scheme_id IN (${idParams})
+    GROUP BY scheme_id, block
+  `);
+  const exactOwners = new Map<string, string>();
+  const schemeOwners = new Map<string, string>();
+  for (const owner of result.rows || []) {
+    const schemeId = String(owner.scheme_id || '').trim().toLowerCase();
+    const block = String(owner.block || '').trim().toLowerCase();
+    if (!owner.agency_type) continue;
+    exactOwners.set(`${schemeId}\u001f${block}`, owner.agency_type);
+    if (!schemeOwners.has(schemeId)) schemeOwners.set(schemeId, owner.agency_type);
+  }
+  for (const row of rows) {
+    if (row.agency_type && String(row.agency_type).trim() !== '' && String(row.agency_type).trim().toLowerCase() !== 'n/a') continue;
+    const schemeId = String(row.scheme_id || '').trim().toLowerCase();
+    const block = String(row.block || '').trim().toLowerCase();
+    row.agency_type = exactOwners.get(`${schemeId}\u001f${block}`) || schemeOwners.get(schemeId) || null;
+  }
+};
 const buildPressureIssueRemarksLookup = async (db: any, rows: any[]) => {
+  await hydratePressureSchemeAgencyTypes(db, rows);
   const schemeIds = Array.from(new Set(rows.map((row: any) => String(row.scheme_id || '').trim()).filter(Boolean)));
   const bySensor = new Map<string, any[]>();
   const normalize = (value: any) => String(value || '').trim().toLowerCase();
@@ -666,6 +693,7 @@ router.get("/division-sensors-export", async (req, res) => {
       Block: row.block,
       'Scheme ID': row.scheme_id,
       'Scheme Name': row.scheme_name,
+      Owner: row.agency_type || 'N/A',
       Village: row.village_name,
       'ESR Name': row.esr_name,
       'Pressure Value (bar)': row.pressure_value_7 !== null ? Number(row.pressure_value_7).toFixed(2) : 'N/A',
@@ -902,6 +930,7 @@ router.get(["/day-wise-sensors-export/:metric/:days", "/day-wise-sensors-export"
       Block: row.block,
       'Scheme ID': row.scheme_id,
       'Scheme Name': row.scheme_name,
+      Owner: row.agency_type || 'N/A',
       Village: row.village_name,
       'ESR Name': row.esr_name,
       'Connected': row.pressure_connected,
@@ -1328,7 +1357,7 @@ router.get(["/details/export/:statisticType", "/details-export/:statisticType"],
     `;
 
     const result = await db.execute(query);
-
+    await hydratePressureSchemeAgencyTypes(db, result.rows || []);
     const data = (result.rows || []).map((row: any) => ({
       Region: row.region,
       Circle: row.circle,
@@ -1337,6 +1366,7 @@ router.get(["/details/export/:statisticType", "/details-export/:statisticType"],
       Block: row.block,
       'Scheme ID': row.scheme_id,
       'Scheme Name': row.scheme_name,
+      Owner: row.agency_type || 'N/A',
       Village: row.village_name,
       'ESR Name': row.esr_name,
       'Connected': row.pressure_connected,
@@ -1788,11 +1818,11 @@ router.get("/overall-region-comparison/details-export/:category", async (req, re
       Region: row.region,
       Circle: row.circle,
       Division: row.division,
-      Agency: row.agency_type,
       'Sub Division': row.sub_division,
       Block: row.block,
       'Scheme ID': row.scheme_id,
       'Scheme Name': row.scheme_name,
+      Owner: row.agency_type || 'N/A',
       Village: row.village_name,
       'ESR Name': row.esr_name,
       ...(['offline', 'offline-with-no-water', 'offline-with-water'].includes(category)
